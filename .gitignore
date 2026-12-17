@@ -14,3 +14,9 @@ Desktop.ini
 # Development output and local data
 node_modules/
 dist/
+target/
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+
+__pycache__/
