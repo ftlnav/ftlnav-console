@@ -4,7 +4,7 @@
 
 FTL Nav Console v0.1.0-alpha.1 提供本机 Hub 与 Outpost 的只读状态面板。Linux x86_64 归档包含 Rust 适配器和编译后的 React/TypeScript 资源。安装后运行无需 Node.js、Docker、独立数据库或外部身份系统。
 
-五个视图分别显示本机实例、Hub 用户和订阅、Outpost 端点和证书、联邦配对和授权，以及健康诊断。数据来自产品本机 Unix socket 的版本化只读接口。Console 不读业务数据库，也不获取代理凭据、真实订阅 URL 或私钥。实例没有 admin socket 时显示“本机接口不可用”，Console 无法据此判断服务状态或版本；接口明确返回 not_supported 时才显示“版本暂不支持”。
+五个视图分别显示本机实例、Hub 用户和订阅、Outpost 端点和证书、联邦配对和授权，以及健康诊断。数据来自产品本机 Unix socket 的版本化只读接口。Console 不读业务数据库，也不获取代理凭据、真实订阅 URL 或私钥。实例没有 admin socket 时显示“本机接口不可用”，Console 无法据此判断服务状态或版本；接口明确返回 not_supported 时才显示“版本暂不支持”。 rc.5 等服务可能在首次请求时直接关闭连接。此时界面提示版本不支持或连接中断，未收到 v1 响应，无法判断实际版本。
 
 默认监听 `127.0.0.1:38080`。启动终端显示短期一次性登录码，浏览器使用仅 HTTP、同站会话 Cookie。远程使用时请通过受信 SSH 隧道访问回环监听。该 HTTP 监听不是公网管理入口。
 

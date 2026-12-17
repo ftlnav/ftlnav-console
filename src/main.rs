@@ -311,6 +311,39 @@ async fn registry(State(state): State<Shared>, headers: HeaderMap) -> Response {
     no_store(Json(json!({"instances":items})).into_response())
 }
 
+async fn exchange(
+    mut stream: UnixStream,
+    request: &[u8],
+    offset: u64,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    let transfer = async {
+        stream.write_all(request).await?;
+        stream.shutdown().await?;
+        stream.take((limit + 1) as u64).read_to_end(&mut body).await
+    };
+    let result = timeout(Duration::from_secs(4), transfer)
+        .await
+        .context("api_unavailable")?;
+    // rc.5 can close on an unknown operation. A broken first exchange is
+    // indistinguishable. Never infer the version or send another command.
+    if let Err(error) = result {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected};
+        match error.kind() {
+            BrokenPipe | ConnectionAborted | ConnectionReset | NotConnected => {
+                ensure!(body.is_empty(), "invalid_response");
+            }
+            _ => bail!("api_unavailable"),
+        }
+    }
+    if offset == 0 {
+        ensure!(!body.is_empty(), "no_v1_reply");
+    }
+    ensure!(!body.is_empty(), "invalid_response");
+    Ok(body)
+}
+
 async fn read_snapshot_page(
     instance: &Instance,
     offset: u64,
@@ -338,23 +371,12 @@ async fn read_snapshot_page(
         metadata.file_type().is_socket() && metadata.uid() == uid,
         "socket_not_owned"
     );
-    let mut stream = timeout(Duration::from_secs(2), UnixStream::connect(&socket))
+    let stream = timeout(Duration::from_secs(2), UnixStream::connect(&socket))
         .await
         .context("connect_timeout")??;
     let request = json!({"operation":"local_snapshot","version":1,"product":instance.product,"instance_id":instance.instance_id,"offset":offset,"limit":PAGE_LIMIT});
-    stream.write_all(&serde_json::to_vec(&request)?).await?;
-    stream.shutdown().await?;
-    let mut body = Vec::new();
-    timeout(
-        Duration::from_secs(4),
-        stream
-            .take((MAX_MESSAGE.min(*remaining) + 1) as u64)
-            .read_to_end(&mut body),
-    )
-    .await
-    .context("read_timeout")??;
-    // An early disconnect supplies no evidence about the peer's API version.
-    ensure!(!body.is_empty(), "api_unavailable");
+    let request = serde_json::to_vec(&request)?;
+    let body = exchange(stream, &request, offset, MAX_MESSAGE.min(*remaining)).await?;
     ensure!(body.len() <= MAX_MESSAGE, "too_large");
     *remaining = remaining.checked_sub(body.len()).context("too_large")?;
     let mut parsed: Value = serde_json::from_slice(&body).context("invalid_response")?;
@@ -853,6 +875,10 @@ async fn snapshot(
         Ok(result) => no_store(Json(json!({"snapshot":result})).into_response()),
         Err(error) => {
             let reason = error.to_string();
+            if reason == "no_v1_reply" {
+                let body = json!({"error":"not_supported","reason":"no_v1_reply"});
+                return no_store((StatusCode::NOT_IMPLEMENTED, Json(body)).into_response());
+            }
             let code = match reason.as_str() {
                 "not_supported" | "wrong_instance" | "invalid_request" | "invalid_response"
                 | "too_large" | "api_unavailable" | "state_not_owned" | "socket_not_owned" => {
@@ -929,6 +955,30 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn closed_peer_is_ambiguous_only_before_the_first_page() {
+        for offset in [0, 100] {
+            let expected = if offset == 0 {
+                "no_v1_reply"
+            } else {
+                "invalid_response"
+            };
+            let (client, peer) = UnixStream::pair().unwrap();
+            drop(peer);
+            let err = exchange(client, b"{}", offset, 64).await.unwrap_err();
+            assert_eq!(err.to_string(), expected);
+            let (client, mut peer) = UnixStream::pair().unwrap();
+            let server = tokio::spawn(async move {
+                let mut request = Vec::new();
+                peer.read_to_end(&mut request).await.unwrap();
+                assert_eq!(request, b"{}");
+            });
+            let err = exchange(client, b"{}", offset, 64).await.unwrap_err();
+            server.await.unwrap();
+            assert_eq!(err.to_string(), expected);
+        }
+    }
 
     #[test]
     fn listener_stays_on_loopback() {
