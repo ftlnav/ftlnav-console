@@ -1,15 +1,11 @@
-# Console design overview
+# Console alpha.1 design
 
-React and TypeScript. The planned Console manages locally installed Hub and Outpost instances through their authorized APIs. A later design phase will evaluate reuse of the public Dashboard Collections design system.
+The browser and adapter share one loopback origin. The Rust adapter serves compiled static assets from the binary and reads only named local product snapshots. The operator declares each alias, product, expected UUID and absolute state directory on the command line. The browser may select an alias. It cannot supply a path or a product command.
 
-## Responsibilities
+The adapter sends only the fixed `local_snapshot` v1 JSON request through `admin.sock`. It checks directory and socket ownership, refuses symlinks, limits each response to 1 MiB and a four-second read, confirms the returned product and UUID, validates all public nested field types, and keeps only the v1 fields. It follows every 100-row page before presenting inventory counts, with a 100-page safety bound, a 2 MiB total input budget and a ten-second deadline for each snapshot. Only one read per declared instance may be in flight. Any limit returns an API error instead of incomplete data. Product databases and credentials remain inside the products. A missing admin socket is shown as Local API unavailable because service status and version cannot be inferred; an explicit unsupported response is shown separately from an offline service.
 
-- Coordinate authorized management of Hub and Outpost services installed on the local host.
-- Read and change service state exclusively through authorized service APIs. Each service owns all database access.
-- Keep installation and operation of Hub and Outpost independent of Console.
+The login code is printed once to the starting terminal and expires after ten minutes. After a correct code, the server sets an in-memory session with a 30-minute lifetime in an HTTP-only, SameSite=Strict cookie. Host and Origin checks protect the fixed loopback origin. POST requests require Origin. Responses disable caching, framing and MIME sniffing, and include a same-origin content security policy. The HTTP listener binds loopback only. An operator may establish a trusted SSH tunnel.
 
-## Development entry point
+The frontend refreshes each declared service independently every 15 seconds. All five views render the same live snapshots. Values and status are displayed only when returned by the product. Empty, offline, unavailable Local API, invalid API response, unsupported and identity mismatch states are shown explicitly. The frontend contains no management write action.
 
-Start with the management tasks and API boundaries. Evaluate the public Dashboard Collections design system and its license before adopting assets or components.
-
-[Public architecture draft](https://github.com/ftlnav/ftlnav-spec/blob/main/docs/architecture.md).
+The archive includes the binary, assets, documentation, license, third-party notices and build metadata. Static assets are embedded into the Rust binary so installation does not require a persistent Node.js process.

@@ -1,0 +1,19 @@
+[package]
+name = "ftlnav-console"
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.100.1"
+license = "Apache-2.0"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+getrandom = "0.3"
+hex = "0.4"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "signal", "sync"] }
+uuid = { version = "1", features = ["serde"] }
