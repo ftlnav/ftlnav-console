@@ -17,6 +17,7 @@ dist/
 target/
 web/node_modules/
 web/dist/
+web/.framework-cache/
 *.tsbuildinfo
 
 __pycache__/

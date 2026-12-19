@@ -1,48 +1,48 @@
-use anyhow::{Context, Result, bail, ensure};
+mod adapter;
+mod appearance;
+mod assets;
+mod audit;
+mod lifecycle;
+mod registry;
+mod session;
+
+use crate::{
+    adapter::{V2Error, call_v2, probe_instance, read_snapshot_v1},
+    appearance::{PreferenceStore, validate_skin},
+    assets::{harden, serve_embedded},
+    audit::{AuditEntry, AuditLog, utc_now},
+    registry::{Instance, MAX_INSTANCES, parse_declared, resolve_console_state_dir},
+    session::{
+        LoginState, Role, SESSION_LIFE, SessionRecord, csrf_ok, headers_ok, local_host,
+        lookup_session, random_hex, session_cookie,
+    },
+};
+use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,
-    extract::{Path as RoutePath, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    extract::{Path as RoutePath, Query, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use clap::Parser;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    env, fs,
     net::SocketAddr,
-    os::unix::fs::{FileTypeExt, MetadataExt},
-    path::{Component, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
-use subtle::ConstantTimeEq;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, UnixStream},
-    sync::Mutex,
-    time::timeout,
-};
-use uuid::Uuid;
-
-const MAX_MESSAGE: usize = 1_048_576;
-const MAX_INSTANCES: usize = 32;
-const MAX_SNAPSHOT_BYTES: usize = 2 * MAX_MESSAGE;
-const PAGE_LIMIT: u64 = 100;
-const MAX_PAGES: usize = 100;
-const SESSION_LIFE: Duration = Duration::from_secs(30 * 60);
-const LOGIN_LIFE: Duration = Duration::from_secs(10 * 60);
-const INDEX: &str = include_str!("../web/dist/index.html");
-const SCRIPT: &str = include_str!("../web/dist/assets/app.js");
-const STYLE: &str = include_str!("../web/dist/assets/index.css");
+use tokio::{net::TcpListener, sync::Mutex, time::timeout};
 
 #[derive(Parser)]
 #[command(
     name = "ftlnav-console",
     version,
-    about = "Local read-only FTL Nav Console"
+    about = "Local FTL Nav Console for registered Hub and Outpost instances"
 )]
 struct Options {
     #[arg(long, default_value = "127.0.0.1:38080")]
@@ -50,252 +50,371 @@ struct Options {
     /// Declare alias,hub|outpost,expected UUID[,absolute state directory]. Repeat per instance.
     #[arg(long = "instance", value_name = "ALIAS,PRODUCT,UUID[,STATE_DIR]")]
     instances: Vec<String>,
+    /// Private state directory for Console preferences and sanitized audit logs.
+    #[arg(long = "data-dir")]
+    data_dir: Option<PathBuf>,
+    /// Issue an additional read-only one-time login code alongside the admin code.
+    #[arg(long = "enable-readonly-code")]
+    enable_readonly_code: bool,
+    /// Disable all write actions globally (read-only mode).
+    #[arg(long = "read-only")]
+    read_only: bool,
 }
 
-#[derive(Clone, Serialize)]
-struct Instance {
+#[derive(Clone)]
+struct LocalPlan {
     alias: String,
-    product: String,
-    instance_id: Uuid,
-    #[serde(skip)]
-    directory: PathBuf,
-    #[serde(skip)]
-    reading: Arc<Mutex<()>>,
+    actor_id: String,
+    session_id: String,
+    action: String,
+    idempotency_key: String,
+    expires_at: Instant,
+    consumed: bool,
 }
 
 #[derive(Clone)]
 struct Shared {
     instances: BTreeMap<String, Instance>,
     authority: String,
-    login: Arc<Mutex<Option<(String, Instant)>>>,
-    sessions: Arc<Mutex<BTreeMap<String, Instant>>>,
+    read_only_global: bool,
+    login: Arc<Mutex<LoginState>>,
+    sessions: Arc<Mutex<BTreeMap<String, SessionRecord>>>,
+    preferences: Arc<Mutex<PreferenceStore>>,
+    audit: Arc<Mutex<AuditLog>>,
+    local_plans: Arc<Mutex<BTreeMap<String, LocalPlan>>>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Login {
-    code: String,
+fn new_request_id() -> String {
+    random_hex(8).unwrap_or_else(|_| "req-fallback".into())
 }
 
-fn token() -> Result<String> {
-    let mut raw = [0u8; 32];
-    getrandom::fill(&mut raw).map_err(|_| anyhow::anyhow!("entropy_unavailable"))?;
-    Ok(hex::encode(raw))
-}
-
-fn declared(value: &str) -> Result<Instance> {
-    let fields: Vec<_> = value.split(',').collect();
-    ensure!(
-        matches!(fields.len(), 3 | 4),
-        "instance requires alias,product,UUID[,state directory]"
-    );
-    let alias = fields[0].to_owned();
-    ensure!(
-        (1..=40).contains(&alias.len())
-            && alias
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "instance alias must be 1–40 ASCII letters, numbers, '_' or '-'"
-    );
-    ensure!(matches!(fields[1], "hub" | "outpost"), "unknown product");
-    let instance_id = Uuid::parse_str(fields[2]).context("invalid expected instance UUID")?;
-    let directory = if fields.len() == 4 {
-        PathBuf::from(fields[3])
-    } else {
-        discover_state(&alias, fields[1])?
-    };
-    ensure!(directory.is_absolute(), "state directory must be absolute");
-    ensure!(
-        !directory
-            .components()
-            .any(|part| matches!(part, Component::ParentDir | Component::CurDir)),
-        "state directory cannot contain '..'"
-    );
-    Ok(Instance {
-        alias,
-        product: fields[1].into(),
-        instance_id,
-        directory,
-        reading: Arc::new(Mutex::new(())),
-    })
-}
-
-fn discover_state(name: &str, product: &str) -> Result<PathBuf> {
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
-        .context("HOME is required")?;
-    ensure!(home.is_absolute(), "HOME must be absolute");
-    let base = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".local/state"));
-    let executable = format!("ftlnav-{product}");
-    let root = base.join(&executable);
-    let current = root.join(name);
-    let share = home.join(".local/share").join(&executable).join(name);
-    let mut candidates = vec![current.clone(), share];
-    if name == "default" {
-        candidates.push(root);
+fn json_ok(request_id: &str, mut body: Value) -> Response {
+    if let Some(obj) = body.as_object_mut() {
+        obj.entry("request_id")
+            .or_insert_with(|| Value::String(request_id.to_owned()));
     }
-    candidates.sort();
-    candidates.dedup();
-    let present: Vec<_> = candidates
-        .into_iter()
-        .filter(|path| path.join("instance.json").exists())
-        .collect();
-    ensure!(
-        present.len() <= 1,
-        "ambiguous instance state; specify an absolute state directory"
-    );
-    Ok(present.into_iter().next().unwrap_or(current))
+    harden(Json(body).into_response(), false)
 }
 
-fn local_host(address: SocketAddr) -> Result<String> {
-    ensure!(
-        address.ip().is_loopback(),
-        "Console must bind a loopback address"
-    );
-    ensure!(address.port() != 0, "choose a fixed loopback port");
-    Ok(address.to_string())
-}
-
-fn headers_ok(headers: &HeaderMap, shared: &Shared, method: &Method) -> bool {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    if host != Some(shared.authority.as_str()) {
-        return false;
-    }
-    if let Some(origin) = headers.get(header::ORIGIN) {
-        if origin.to_str().ok() != Some(format!("http://{}", shared.authority).as_str()) {
-            return false;
-        }
-    } else if *method != Method::GET && *method != Method::HEAD {
-        return false;
-    }
-    !(headers.contains_key("forwarded")
-        || headers.contains_key("x-forwarded-host")
-        || headers.contains_key("x-forwarded-proto"))
-}
-
-fn cookie(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
-        .split(';')
-        .map(str::trim)
-        .find_map(|part| part.strip_prefix("ftlnav_session="))
-        .filter(|part| part.len() == 64 && part.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-
-async fn authenticated(headers: &HeaderMap, state: &Shared, method: Method) -> bool {
-    if !headers_ok(headers, state, &method) {
-        return false;
-    }
-    let Some(value) = cookie(headers) else {
-        return false;
-    };
-    let mut sessions = state.sessions.lock().await;
-    sessions.retain(|_, expiry| *expiry > Instant::now());
-    sessions.contains_key(value)
-}
-
-fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response.headers_mut().insert(
-        "x-content-type-options",
-        HeaderValue::from_static("nosniff"),
-    );
-    response
-        .headers_mut()
-        .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
-    response
-        .headers_mut()
-        .insert("x-frame-options", HeaderValue::from_static("DENY"));
-    response.headers_mut().insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
-    );
-    response
-}
-
-fn fail(status: StatusCode, error: &str) -> Response {
-    no_store((status, Json(json!({"error": error}))).into_response())
-}
-
-async fn index(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    if !headers_ok(&headers, &state, &Method::GET) {
-        return fail(StatusCode::FORBIDDEN, "invalid_host");
-    }
-    no_store(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX).into_response())
-}
-
-async fn script(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    if !headers_ok(&headers, &state, &Method::GET) {
-        return fail(StatusCode::FORBIDDEN, "invalid_host");
-    }
-    no_store(
+fn json_err(status: StatusCode, request_id: &str, code: &str, message: &str) -> Response {
+    harden(
         (
-            [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-            SCRIPT,
+            status,
+            Json(json!({
+                "request_id": request_id,
+                "error": code,
+                "message": message,
+            })),
         )
             .into_response(),
+        false,
     )
 }
 
-async fn style(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    if !headers_ok(&headers, &state, &Method::GET) {
-        return fail(StatusCode::FORBIDDEN, "invalid_host");
+fn map_v2_status(code: &str) -> StatusCode {
+    match code {
+        "forbidden" | "wrong_instance" | "state_not_owned" | "socket_not_owned" => {
+            StatusCode::FORBIDDEN
+        }
+        "not_found" => StatusCode::NOT_FOUND,
+        "revision_conflict" | "plan_consumed" | "plan_expired" | "plan_mismatch" => {
+            StatusCode::CONFLICT
+        }
+        "validation_failed" | "invalid_request" => StatusCode::UNPROCESSABLE_ENTITY,
+        "rate_limited" => StatusCode::TOO_MANY_REQUESTS,
+        "not_supported" => StatusCode::NOT_IMPLEMENTED,
+        "timeout" | "outcome_unknown" => StatusCode::GATEWAY_TIMEOUT,
+        "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
     }
-    no_store(([(header::CONTENT_TYPE, "text/css; charset=utf-8")], STYLE).into_response())
 }
 
-async fn login(
+fn map_v2_error(request_id: &str, err: V2Error) -> Response {
+    let status = map_v2_status(&err.code);
+    harden(
+        (
+            status,
+            Json(json!({
+                "request_id": request_id,
+                "error": err.code,
+                "message": err.message,
+                "revision": err.revision,
+                "observed_at": err.observed_at,
+            })),
+        )
+            .into_response(),
+        false,
+    )
+}
+
+async fn require_session(
+    state: &Shared,
+    headers: &HeaderMap,
+    method: &Method,
+    require_csrf: bool,
+    require_write: bool,
+    req_id: &str,
+) -> std::result::Result<SessionRecord, Response> {
+    if !headers_ok(headers, &state.authority, method) {
+        return Err(json_err(
+            StatusCode::FORBIDDEN,
+            req_id,
+            "invalid_origin",
+            "request Host or Origin does not match local loopback origin",
+        ));
+    }
+    let mut sessions = state.sessions.lock().await;
+    let Some(record) = lookup_session(&mut sessions, headers) else {
+        return Err(json_err(
+            StatusCode::UNAUTHORIZED,
+            req_id,
+            "unauthorized",
+            "active operator session required",
+        ));
+    };
+    drop(sessions);
+    if require_csrf && !csrf_ok(headers, &record.csrf_token) {
+        return Err(json_err(
+            StatusCode::FORBIDDEN,
+            req_id,
+            "csrf_required",
+            "valid session CSRF token required",
+        ));
+    }
+    if require_write && (state.read_only_global || !record.role.can_write()) {
+        return Err(json_err(
+            StatusCode::FORBIDDEN,
+            req_id,
+            "forbidden",
+            "write actions require an admin operator session",
+        ));
+    }
+    Ok(record)
+}
+
+fn get_instance<'a>(
+    state: &'a Shared,
+    alias: &str,
+    req_id: &str,
+) -> std::result::Result<&'a Instance, Response> {
+    state.instances.get(alias).ok_or_else(|| {
+        json_err(
+            StatusCode::NOT_FOUND,
+            req_id,
+            "unknown_alias",
+            "instance alias is not registered",
+        )
+    })
+}
+
+// --- Static UI asset serving ---
+
+async fn static_handler(State(state): State<Shared>, headers: HeaderMap, uri: Uri) -> Response {
+    let req_id = new_request_id();
+    if !headers_ok(&headers, &state.authority, &Method::GET) {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_host",
+            "invalid Host header",
+        );
+    }
+    let path = uri.path();
+    if path.starts_with("/api/") {
+        return json_err(
+            StatusCode::NOT_FOUND,
+            &req_id,
+            "not_found",
+            "unknown API endpoint",
+        );
+    }
+    if let Some(resp) = serve_embedded(path) {
+        return resp;
+    }
+    // SPA fallback ONLY for clean client routes (never for /assets/* or traversal).
+    if !path.starts_with("/assets/")
+        && !path.contains('.')
+        && !path.contains("..")
+        && let Some(resp) = serve_embedded("/index.html")
+    {
+        return resp;
+    }
+    json_err(
+        StatusCode::NOT_FOUND,
+        &req_id,
+        "not_found",
+        "asset not found",
+    )
+}
+
+// --- Session endpoints ---
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginBody {
+    code: String,
+}
+
+async fn session_login(
     State(state): State<Shared>,
     headers: HeaderMap,
-    Json(body): Json<Login>,
+    Json(body): Json<LoginBody>,
 ) -> Response {
-    if !headers_ok(&headers, &state, &Method::POST) {
-        return fail(StatusCode::FORBIDDEN, "invalid_origin");
+    let req_id = new_request_id();
+    if !headers_ok(&headers, &state.authority, &Method::POST) {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_origin",
+            "exact loopback Origin header required",
+        );
     }
-    let mut pending = state.login.lock().await;
-    let valid = pending.as_ref().is_some_and(|(expected, expiry)| {
-        *expiry > Instant::now() && bool::from(expected.as_bytes().ct_eq(body.code.as_bytes()))
-    });
-    if !valid {
-        return fail(StatusCode::UNAUTHORIZED, "invalid_code");
-    }
-    *pending = None;
-    drop(pending);
-    let session = match token() {
-        Ok(token) => token,
-        Err(_) => return fail(StatusCode::SERVICE_UNAVAILABLE, "entropy_unavailable"),
+    let role = {
+        let mut login = state.login.lock().await;
+        match login.verify(&body.code, Instant::now()) {
+            Ok(role) => role,
+            Err("rate_limited") => {
+                return json_err(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    &req_id,
+                    "rate_limited",
+                    "too many failed login attempts; wait before retrying",
+                );
+            }
+            Err(_) => {
+                return json_err(
+                    StatusCode::UNAUTHORIZED,
+                    &req_id,
+                    "invalid_code",
+                    "login code is invalid, consumed, or expired",
+                );
+            }
+        }
     };
-    state
-        .sessions
-        .lock()
-        .await
-        .insert(session.clone(), Instant::now() + SESSION_LIFE);
-    let mut response = no_store(Json(json!({"ok":true})).into_response());
+    let effective_role = if state.read_only_global {
+        Role::ReadOnly
+    } else {
+        role
+    };
+    let Ok(token) = random_hex(32) else {
+        return json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &req_id,
+            "entropy_unavailable",
+            "randomness unavailable",
+        );
+    };
+    let Ok(csrf_token) = random_hex(24) else {
+        return json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &req_id,
+            "entropy_unavailable",
+            "randomness unavailable",
+        );
+    };
+    let session_id = format!("sess_{}", &token[..16]);
+    let actor_id = if effective_role.can_write() {
+        "local-admin".to_owned()
+    } else {
+        "local-viewer".to_owned()
+    };
+    let rec = SessionRecord {
+        session_id: session_id.clone(),
+        actor_id: actor_id.clone(),
+        role: effective_role,
+        csrf_token: csrf_token.clone(),
+        expires_at: Instant::now() + SESSION_LIFE,
+    };
+    state.sessions.lock().await.insert(token.clone(), rec);
+    let mut response = json_ok(
+        &req_id,
+        json!({
+            "authenticated": true,
+            "session_id": session_id,
+            "actor_id": actor_id,
+            "role": effective_role.as_str(),
+            "can_write": effective_role.can_write(),
+            "csrf_token": csrf_token,
+            "expires_in_secs": SESSION_LIFE.as_secs(),
+            "console_version": env!("CARGO_PKG_VERSION"),
+        }),
+    );
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_str(&format!(
-            "ftlnav_session={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800"
+            "ftlnav_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
+            SESSION_LIFE.as_secs()
         ))
         .unwrap(),
     );
     response
 }
 
-async fn logout(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    if !headers_ok(&headers, &state, &Method::POST) {
-        return fail(StatusCode::FORBIDDEN, "invalid_origin");
+async fn session_get(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if !headers_ok(&headers, &state.authority, &Method::GET) {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_origin",
+            "request Host or Origin does not match local loopback origin",
+        );
     }
-    if let Some(value) = cookie(&headers) {
-        state.sessions.lock().await.remove(value);
+    let mut sessions = state.sessions.lock().await;
+    let Some(rec) = lookup_session(&mut sessions, &headers) else {
+        return json_ok(
+            &req_id,
+            json!({
+                "authenticated": false,
+                "console_version": env!("CARGO_PKG_VERSION"),
+            }),
+        );
+    };
+    drop(sessions);
+    let remaining = rec
+        .expires_at
+        .saturating_duration_since(Instant::now())
+        .as_secs();
+    json_ok(
+        &req_id,
+        json!({
+            "authenticated": true,
+            "session_id": rec.session_id,
+            "actor_id": rec.actor_id,
+            "role": rec.role.as_str(),
+            "can_write": !state.read_only_global && rec.role.can_write(),
+            "csrf_token": rec.csrf_token,
+            "expires_in_secs": remaining,
+            "console_version": env!("CARGO_PKG_VERSION"),
+        }),
+    )
+}
+
+async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if !headers_ok(&headers, &state.authority, &Method::DELETE) {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_origin",
+            "exact loopback Origin header required",
+        );
     }
-    let mut response = no_store(Json(json!({"ok":true})).into_response());
+    if let Some(token) = session_cookie(&headers) {
+        let mut sessions = state.sessions.lock().await;
+        if let Some(existing) = sessions.get(token)
+            && !csrf_ok(&headers, &existing.csrf_token)
+        {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                &req_id,
+                "csrf_required",
+                "valid CSRF token required to terminate session",
+            );
+        }
+        sessions.remove(token);
+    }
+    let mut response = json_ok(&req_id, json!({"authenticated": false}));
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_static("ftlnav_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
@@ -303,608 +422,935 @@ async fn logout(State(state): State<Shared>, headers: HeaderMap) -> Response {
     response
 }
 
-async fn registry(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    if !authenticated(&headers, &state, Method::GET).await {
-        return fail(StatusCode::UNAUTHORIZED, "unauthorized");
+// --- Preferences & Skins ---
+
+async fn preferences_get(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
     }
-    let items: Vec<_> = state.instances.values().map(|item| json!({"alias":item.alias,"product":item.product,"instance_id":item.instance_id})).collect();
-    no_store(Json(json!({"instances":items})).into_response())
+    let prefs = state.preferences.lock().await.get();
+    json_ok(&req_id, json!({"preferences": prefs}))
 }
 
-async fn exchange(
-    mut stream: UnixStream,
-    request: &[u8],
-    offset: u64,
-    limit: usize,
-) -> Result<Vec<u8>> {
-    let mut body = Vec::new();
-    let transfer = async {
-        stream.write_all(request).await?;
-        stream.shutdown().await?;
-        stream.take((limit + 1) as u64).read_to_end(&mut body).await
+async fn preferences_put(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::PUT, true, false, &req_id).await {
+        return resp;
+    }
+    let mut store = state.preferences.lock().await;
+    match store.update(&body) {
+        Ok(prefs) => json_ok(&req_id, json!({"preferences": prefs})),
+        Err(err) => json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            &err.to_string(),
+        ),
+    }
+}
+
+async fn skins_get(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
+    }
+    let catalog = state.preferences.lock().await.skins_catalog();
+    json_ok(&req_id, catalog)
+}
+
+async fn skins_validate(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::POST, true, false, &req_id).await
+    {
+        return resp;
+    }
+    match validate_skin(&body) {
+        Ok(skin) => json_ok(&req_id, json!({"valid": true, "skin": skin})),
+        Err(err) => json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "invalid_skin_manifest",
+            &err.to_string(),
+        ),
+    }
+}
+
+// --- Instance registry & read proxy endpoints ---
+
+async fn instances_list(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
+    }
+    let mut items = Vec::with_capacity(state.instances.len());
+    for instance in state.instances.values() {
+        let probed = probe_instance(instance, &req_id).await;
+        items.push(probed);
+    }
+    let has_hub = state.instances.values().any(|i| i.product == "hub");
+    let has_outpost = state.instances.values().any(|i| i.product == "outpost");
+    let deployment_mode = match (has_hub, has_outpost) {
+        (true, true) => "combined",
+        (true, false) => "hub_only",
+        (false, true) => "outpost_only",
+        (false, false) => "empty",
     };
-    let result = timeout(Duration::from_secs(4), transfer)
-        .await
-        .context("api_unavailable")?;
-    // rc.5 can close on an unknown operation. A broken first exchange is
-    // indistinguishable. Never infer the version or send another command.
-    if let Err(error) = result {
-        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected};
-        match error.kind() {
-            BrokenPipe | ConnectionAborted | ConnectionReset | NotConnected => {
-                ensure!(body.is_empty(), "invalid_response");
-            }
-            _ => bail!("api_unavailable"),
+    json_ok(
+        &req_id,
+        json!({
+            "deployment_mode": deployment_mode,
+            "instances": items,
+            "registration_cli_hint": "ftlnav-console --instance <alias>,<hub|outpost>,<UUID>,<absolute-state-dir>",
+        }),
+    )
+}
+
+#[derive(Deserialize, Default)]
+struct PageQuery {
+    offset: Option<u32>,
+    limit: Option<u16>,
+    cursor: Option<String>,
+    search: Option<String>,
+}
+
+impl PageQuery {
+    fn to_params(&self) -> Value {
+        let mut obj = serde_json::Map::new();
+        if let Some(o) = self.offset {
+            obj.insert("offset".into(), json!(o));
         }
-    }
-    if offset == 0 {
-        ensure!(!body.is_empty(), "no_v1_reply");
-    }
-    ensure!(!body.is_empty(), "invalid_response");
-    Ok(body)
-}
-
-async fn read_snapshot_page(
-    instance: &Instance,
-    offset: u64,
-    remaining: &mut usize,
-) -> Result<Value> {
-    let mut component_path = PathBuf::new();
-    for component in instance.directory.components() {
-        ensure!(
-            matches!(component, Component::RootDir | Component::Normal(_)),
-            "invalid_state_path"
-        );
-        component_path.push(component);
-        let metadata = fs::symlink_metadata(&component_path).context("state_offline")?;
-        ensure!(!metadata.file_type().is_symlink(), "state_symlink");
-    }
-    let metadata = fs::symlink_metadata(&instance.directory).context("state_offline")?;
-    let uid = unsafe { libc::geteuid() };
-    ensure!(
-        metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
-        "state_not_owned"
-    );
-    let socket = instance.directory.join("admin.sock");
-    let metadata = fs::symlink_metadata(&socket).context("api_unavailable")?;
-    ensure!(
-        metadata.file_type().is_socket() && metadata.uid() == uid,
-        "socket_not_owned"
-    );
-    let stream = timeout(Duration::from_secs(2), UnixStream::connect(&socket))
-        .await
-        .context("connect_timeout")??;
-    let request = json!({"operation":"local_snapshot","version":1,"product":instance.product,"instance_id":instance.instance_id,"offset":offset,"limit":PAGE_LIMIT});
-    let request = serde_json::to_vec(&request)?;
-    let body = exchange(stream, &request, offset, MAX_MESSAGE.min(*remaining)).await?;
-    ensure!(body.len() <= MAX_MESSAGE, "too_large");
-    *remaining = remaining.checked_sub(body.len()).context("too_large")?;
-    let mut parsed: Value = serde_json::from_slice(&body).context("invalid_response")?;
-    if let Some(error) = parsed.get("error") {
-        match error.as_str() {
-            Some("not_supported") => bail!("not_supported"),
-            Some("wrong_instance") => bail!("wrong_instance"),
-            Some("invalid_request") => bail!("invalid_request"),
-            Some("too_large") => bail!("too_large"),
-            Some("unavailable") => bail!("api_unavailable"),
-            _ => bail!("invalid_response"),
+        if let Some(l) = self.limit {
+            obj.insert("limit".into(), json!(l));
         }
-    }
-    let result = parsed.get_mut("result").context("invalid_response")?;
-    ensure!(result.is_object(), "invalid_response");
-    let version = result["version"].as_u64().context("invalid_response")?;
-    ensure!(version == 1, "not_supported");
-    ensure!(
-        result["product"] == instance.product
-            && result["instance_id"] == instance.instance_id.to_string(),
-        "wrong_instance"
-    );
-    // No unrecognized fields travel to the browser. This also limits accidental
-    // leakage if a future product extends its private admin response.
-    const KEYS: &[&str] = &[
-        "version",
-        "product",
-        "instance_id",
-        "name",
-        "product_version",
-        "observed_at",
-        "health",
-        "capabilities",
-        "next_offset",
-        "resources",
-        "users",
-        "devices",
-        "subscriptions",
-        "policy",
-        "endpoints",
-        "cores",
-        "beacon",
-        "certificates",
-        "pairs",
-    ];
-    scrub(result, KEYS)?;
-    scrub(
-        &mut result["resources"],
-        &["source", "rss_bytes", "cpu_ticks", "pid"],
-    )?;
-    scrub(
-        &mut result["policy"],
-        &[
-            "default_policy",
-            "source",
-            "updated_at",
-            "status",
-            "rule_count",
-        ],
-    )?;
-    scrub(
-        &mut result["beacon"],
-        &["mode", "status", "port", "server_name"],
-    )?;
-    scrub_list(
-        &mut result["users"],
-        &["id", "name", "disabled", "deleting"],
-    )?;
-    scrub_list(
-        &mut result["devices"],
-        &["id", "user_id", "name", "disabled", "revoked"],
-    )?;
-    scrub_list(
-        &mut result["subscriptions"],
-        &[
-            "id",
-            "device_id",
-            "phase",
-            "expires_at",
-            "expired",
-            "policy",
-            "enabled",
-            "binding_count",
-        ],
-    )?;
-    scrub_list(
-        &mut result["endpoints"],
-        &[
-            "id", "pair_id", "label", "protocol", "host", "port", "health",
-        ],
-    )?;
-    scrub_list(
-        &mut result["cores"],
-        &["endpoint_id", "engine", "pid", "status"],
-    )?;
-    scrub_list(
-        &mut result["certificates"],
-        &["role", "status", "expires_at"],
-    )?;
-    scrub_list(
-        &mut result["pairs"],
-        &[
-            "id",
-            "peer_id",
-            "status",
-            "desired_revision",
-            "acknowledged_revision",
-            "last_seen",
-            "revocation_confirmed",
-            "grant",
-        ],
-    )?;
-    if let Some(pairs) = result["pairs"].as_array_mut() {
-        for pair in pairs {
-            scrub(
-                &mut pair["grant"],
-                &[
-                    "id",
-                    "enabled",
-                    "expires_at",
-                    "max_authorizations",
-                    "endpoint_count",
-                ],
-            )?;
+        if let Some(c) = &self.cursor {
+            obj.insert("cursor".into(), json!(c));
         }
-    }
-    validate_snapshot(result)?;
-    Ok(result.clone())
-}
-
-fn scrub(value: &mut Value, allowed: &[&str]) -> Result<()> {
-    if value.is_null() {
-        return Ok(());
-    }
-    let fields = value.as_object_mut().context("invalid_response")?;
-    fields.retain(|key, _| allowed.contains(&key.as_str()));
-    Ok(())
-}
-
-fn scrub_list(value: &mut Value, allowed: &[&str]) -> Result<()> {
-    let rows = value.as_array_mut().context("invalid_response")?;
-    for row in rows {
-        ensure!(row.is_object(), "invalid_response");
-        scrub(row, allowed)?;
-    }
-    Ok(())
-}
-
-fn check_shape(
-    value: &Value,
-    strings: &[&str],
-    booleans: &[&str],
-    numbers: &[&str],
-    nullable_strings: &[&str],
-    nullable_numbers: &[&str],
-) -> Result<()> {
-    let object = value.as_object().context("invalid_response")?;
-    for key in strings {
-        ensure!(
-            object.get(*key).is_some_and(Value::is_string),
-            "invalid_response"
-        );
-    }
-    for key in booleans {
-        ensure!(
-            object.get(*key).is_some_and(Value::is_boolean),
-            "invalid_response"
-        );
-    }
-    for key in numbers {
-        ensure!(
-            object.get(*key).and_then(Value::as_u64).is_some(),
-            "invalid_response"
-        );
-    }
-    for key in nullable_strings {
-        ensure!(
-            object
-                .get(*key)
-                .is_some_and(|item| item.is_null() || item.is_string()),
-            "invalid_response"
-        );
-    }
-    for key in nullable_numbers {
-        ensure!(
-            object
-                .get(*key)
-                .is_some_and(|item| item.is_null() || item.as_u64().is_some()),
-            "invalid_response"
-        );
-    }
-    Ok(())
-}
-
-fn check_time(value: &Value) -> Result<()> {
-    let time = value.as_str().context("invalid_response")?;
-    let bytes = time.as_bytes();
-    ensure!(bytes.len() == 20, "invalid_response");
-    for (index, byte) in bytes.iter().enumerate() {
-        let valid = match index {
-            4 | 7 => *byte == b'-',
-            10 => *byte == b'T',
-            13 | 16 => *byte == b':',
-            19 => *byte == b'Z',
-            _ => byte.is_ascii_digit(),
-        };
-        ensure!(valid, "invalid_response");
-    }
-    let field =
-        |start, end| -> Result<u32> { time[start..end].parse().context("invalid_response") };
-    ensure!(
-        field(0, 4)? > 0
-            && (1..=12).contains(&field(5, 7)?)
-            && (1..=31).contains(&field(8, 10)?)
-            && field(11, 13)? < 24
-            && field(14, 16)? < 60
-            && field(17, 19)? < 60,
-        "invalid_response"
-    );
-    Ok(())
-}
-
-fn check_optional_time(value: &Value) -> Result<()> {
-    if value.is_null() {
-        Ok(())
-    } else {
-        check_time(value)
-    }
-}
-
-fn validate_snapshot(result: &Value) -> Result<()> {
-    check_shape(
-        result,
-        &[
-            "product",
-            "instance_id",
-            "name",
-            "product_version",
-            "observed_at",
-            "health",
-        ],
-        &[],
-        &["version"],
-        &[],
-        &["next_offset"],
-    )?;
-    ensure!(
-        matches!(
-            result["health"].as_str(),
-            Some("ready" | "degraded" | "unknown")
-        ),
-        "invalid_response"
-    );
-    check_time(&result["observed_at"])?;
-    const CAPABILITIES: &[&str] = &[
-        "users",
-        "devices",
-        "subscriptions",
-        "policy",
-        "endpoints",
-        "cores",
-        "beacon",
-        "certificates",
-        "pairs",
-        "resources",
-    ];
-    ensure!(
-        result["capabilities"]
-            .as_array()
-            .is_some_and(|items| items.iter().all(|item| {
-                item.as_str()
-                    .is_some_and(|name| CAPABILITIES.contains(&name))
-            })),
-        "invalid_response"
-    );
-    ensure!(
-        result
-            .get("policy")
-            .is_some_and(|item| item.is_null() || item.is_object())
-            && result
-                .get("beacon")
-                .is_some_and(|item| item.is_null() || item.is_object()),
-        "invalid_response"
-    );
-    check_shape(
-        &result["resources"],
-        &["source"],
-        &[],
-        &[],
-        &[],
-        &["rss_bytes", "cpu_ticks", "pid"],
-    )?;
-    ensure!(
-        result["resources"]["source"] == "procfs",
-        "invalid_response"
-    );
-    if !result["policy"].is_null() {
-        check_shape(
-            &result["policy"],
-            &["default_policy", "status"],
-            &[],
-            &["rule_count"],
-            &["source", "updated_at"],
-            &[],
-        )?;
-        check_optional_time(&result["policy"]["updated_at"])?;
-    }
-    if !result["beacon"].is_null() {
-        check_shape(
-            &result["beacon"],
-            &["mode", "status"],
-            &[],
-            &[],
-            &["server_name"],
-            &["port"],
-        )?;
-        ensure!(
-            result["beacon"]["port"]
-                .as_u64()
-                .is_none_or(|port| port <= u16::MAX as u64),
-            "invalid_response"
-        );
-    }
-    let lists = [
-        (
-            "users",
-            &["id", "name"][..],
-            &["disabled", "deleting"][..],
-            &[][..],
-            &[][..],
-            &[][..],
-        ),
-        (
-            "devices",
-            &["id", "user_id", "name"],
-            &["disabled", "revoked"],
-            &[],
-            &[],
-            &[],
-        ),
-        (
-            "subscriptions",
-            &["id", "device_id", "phase", "policy"],
-            &["expired", "enabled"],
-            &["binding_count"],
-            &["expires_at"],
-            &[],
-        ),
-        (
-            "endpoints",
-            &["id", "label", "protocol", "host", "health"],
-            &[],
-            &["port"],
-            &["pair_id"],
-            &[],
-        ),
-        (
-            "cores",
-            &["endpoint_id", "engine", "status"],
-            &[],
-            &[],
-            &[],
-            &["pid"],
-        ),
-        (
-            "certificates",
-            &["role", "status"],
-            &[],
-            &[],
-            &["expires_at"],
-            &[],
-        ),
-        (
-            "pairs",
-            &["id", "peer_id", "status"],
-            &["revocation_confirmed"],
-            &[],
-            &["last_seen"],
-            &["desired_revision", "acknowledged_revision"],
-        ),
-    ];
-    for (key, strings, booleans, numbers, nullable_strings, nullable_numbers) in lists {
-        for row in result[key].as_array().context("invalid_response")? {
-            check_shape(
-                row,
-                strings,
-                booleans,
-                numbers,
-                nullable_strings,
-                nullable_numbers,
-            )?;
+        if let Some(s) = &self.search {
+            obj.insert("search".into(), json!(s));
         }
+        Value::Object(obj)
     }
-    for subscription in result["subscriptions"]
-        .as_array()
-        .context("invalid_response")?
-    {
-        ensure!(
-            matches!(
-                subscription["phase"].as_str(),
-                Some("active" | "suspended" | "revoked" | "deleted")
-            ),
-            "invalid_response"
-        );
-        check_optional_time(&subscription["expires_at"])?;
-    }
-    for endpoint in result["endpoints"].as_array().context("invalid_response")? {
-        ensure!(
-            endpoint["port"]
-                .as_u64()
-                .is_some_and(|port| port <= u16::MAX as u64),
-            "invalid_response"
-        );
-    }
-    for certificate in result["certificates"]
-        .as_array()
-        .context("invalid_response")?
-    {
-        check_optional_time(&certificate["expires_at"])?;
-    }
-    for pair in result["pairs"].as_array().context("invalid_response")? {
-        check_optional_time(&pair["last_seen"])?;
-        ensure!(
-            pair.get("grant")
-                .is_some_and(|item| item.is_null() || item.is_object()),
-            "invalid_response"
-        );
-        if !pair["grant"].is_null() {
-            check_shape(
-                &pair["grant"],
-                &["id"],
-                &["enabled"],
-                &["max_authorizations", "endpoint_count"],
-                &["expires_at"],
-                &[],
-            )?;
-            check_optional_time(&pair["grant"]["expires_at"])?;
-        }
-    }
-    Ok(())
 }
 
-async fn read_snapshot(instance: &Instance) -> Result<Value> {
-    let mut remaining = MAX_SNAPSHOT_BYTES;
-    let mut merged = read_snapshot_page(instance, 0, &mut remaining).await?;
-    let mut previous = 0;
-    const LISTS: &[&str] = &[
-        "users",
-        "devices",
-        "subscriptions",
-        "endpoints",
-        "cores",
-        "certificates",
-        "pairs",
-    ];
-    for _ in 1..MAX_PAGES {
-        let Some(next) = merged["next_offset"].as_u64() else {
-            return Ok(merged);
-        };
-        ensure!(next == previous + PAGE_LIMIT, "invalid_response");
-        let page = read_snapshot_page(instance, next, &mut remaining).await?;
-        for key in LISTS {
-            let rows = page[*key].as_array().context("invalid_response")?;
-            merged[*key]
-                .as_array_mut()
-                .context("invalid_response")?
-                .extend(rows.iter().cloned());
-        }
-        merged["next_offset"] = page["next_offset"].clone();
-        previous = next;
+async fn proxy_v2_read(
+    state: &Shared,
+    headers: &HeaderMap,
+    alias: &str,
+    method: &str,
+    params: Value,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(state, headers, &Method::GET, false, false, &req_id).await {
+        return resp;
     }
-    ensure!(merged["next_offset"].is_null(), "too_large");
-    Ok(merged)
+    let instance = match get_instance(state, alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    match call_v2(instance, &req_id, method, params, Duration::from_secs(6)).await {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "alias": instance.alias,
+                "product": instance.product,
+                "instance_id": instance.instance_id,
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "schema_version": ok.schema_version,
+                "data": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
 }
 
-async fn snapshot(
+async fn instance_capabilities(
     State(state): State<Shared>,
     RoutePath(alias): RoutePath<String>,
     headers: HeaderMap,
 ) -> Response {
-    if !authenticated(&headers, &state, Method::GET).await {
-        return fail(StatusCode::UNAUTHORIZED, "unauthorized");
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
     }
-    let Some(instance) = state.instances.get(&alias) else {
-        return fail(StatusCode::NOT_FOUND, "unknown_alias");
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
     };
-    // Router state clones share this gate. Slow or repeated refreshes
-    // cannot enqueue additional pages for the same declared instance.
+    let probed = probe_instance(instance, &req_id).await;
+    json_ok(&req_id, probed)
+}
+
+async fn instance_status(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_v2_read(&state, &headers, &alias, "status", json!({})).await
+}
+
+async fn instance_snapshot(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
+    }
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
     let Ok(_reading) = instance.reading.try_lock() else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "api_unavailable");
+        return json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &req_id,
+            "api_unavailable",
+            "another snapshot read is already in progress",
+        );
     };
-    let Ok(outcome) = timeout(Duration::from_secs(10), read_snapshot(instance)).await else {
-        return fail(StatusCode::GATEWAY_TIMEOUT, "api_unavailable");
+    let Ok(outcome) = timeout(Duration::from_secs(10), read_snapshot_v1(instance)).await else {
+        return json_err(
+            StatusCode::GATEWAY_TIMEOUT,
+            &req_id,
+            "timeout",
+            "snapshot read timed out",
+        );
     };
     match outcome {
-        Ok(result) => no_store(Json(json!({"snapshot":result})).into_response()),
+        Ok(result) => json_ok(&req_id, json!({"snapshot": result})),
         Err(error) => {
             let reason = error.to_string();
             if reason == "no_v1_reply" {
-                let body = json!({"error":"not_supported","reason":"no_v1_reply"});
-                return no_store((StatusCode::NOT_IMPLEMENTED, Json(body)).into_response());
+                return harden(
+                    (
+                        StatusCode::NOT_IMPLEMENTED,
+                        Json(json!({
+                            "request_id": req_id,
+                            "error": "not_supported",
+                            "reason": "no_v1_reply",
+                        })),
+                    )
+                        .into_response(),
+                    false,
+                );
             }
-            let code = match reason.as_str() {
-                "not_supported" | "wrong_instance" | "invalid_request" | "invalid_response"
-                | "too_large" | "api_unavailable" | "state_not_owned" | "socket_not_owned" => {
-                    reason
-                }
-                _ => "offline".to_owned(),
-            };
-            let status = if code == "not_supported" {
-                StatusCode::NOT_IMPLEMENTED
-            } else if code == "invalid_response" {
-                StatusCode::BAD_GATEWAY
-            } else if code == "wrong_instance"
-                || code == "state_not_owned"
-                || code == "socket_not_owned"
-            {
-                StatusCode::FORBIDDEN
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            fail(status, &code)
+            let status = map_v2_status(&reason);
+            json_err(status, &req_id, &reason, "could not read instance snapshot")
         }
     }
 }
 
-async fn missing() -> Response {
-    fail(StatusCode::NOT_FOUND, "not_found")
+async fn list_endpoint(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    Query(q): Query<PageQuery>,
+    headers: HeaderMap,
+    method_name: &'static str,
+) -> Response {
+    proxy_v2_read(&state, &headers, &alias, method_name, q.to_params()).await
+}
+
+async fn get_by_id_endpoint(
+    State(state): State<Shared>,
+    RoutePath((alias, id)): RoutePath<(String, String)>,
+    headers: HeaderMap,
+    method_name: &'static str,
+) -> Response {
+    proxy_v2_read(&state, &headers, &alias, method_name, json!({"id": id})).await
+}
+
+async fn rules_search(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::POST, true, false, &req_id).await
+    {
+        return resp;
+    }
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    match call_v2(
+        instance,
+        &req_id,
+        "rules.search",
+        body,
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "data": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+async fn rules_explain(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::POST, true, false, &req_id).await
+    {
+        return resp;
+    }
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    match call_v2(
+        instance,
+        &req_id,
+        "rules.explain",
+        body,
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "data": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+async fn instance_lifecycle(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
+    }
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    let daemon = call_v2(
+        instance,
+        &req_id,
+        "lifecycle.status",
+        json!({}),
+        Duration::from_secs(3),
+    )
+    .await
+    .ok();
+    let local_unit = lifecycle::status(instance.clone()).await;
+    json_ok(
+        &req_id,
+        json!({
+            "alias": instance.alias,
+            "product": instance.product,
+            "instance_id": instance.instance_id,
+            "observed_at": utc_now(),
+            "daemon_online": daemon.is_some(),
+            "daemon": daemon.map(|d| d.result),
+            "systemd_adapter": local_unit,
+        }),
+    )
+}
+
+async fn instance_audit(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    Query(q): Query<PageQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
+    }
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    let console_entries = state
+        .audit
+        .lock()
+        .await
+        .list_for_alias(&instance.alias, usize::from(q.limit.unwrap_or(50)));
+    let product_ops = call_v2(
+        instance,
+        &req_id,
+        "operations.list",
+        q.to_params(),
+        Duration::from_secs(5),
+    )
+    .await
+    .ok()
+    .map(|ok| ok.result);
+    json_ok(
+        &req_id,
+        json!({
+            "alias": instance.alias,
+            "observed_at": utc_now(),
+            "console_audit": console_entries,
+            "product_operations": product_ops,
+        }),
+    )
+}
+
+// --- Two-phase operations (plan -> commit -> optional one-time delivery) ---
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BffPlanBody {
+    action: String,
+    #[serde(default)]
+    resource_id: Option<String>,
+    #[serde(default)]
+    if_revision: Option<String>,
+    #[serde(default)]
+    if_digest: Option<String>,
+    #[serde(default)]
+    idempotency_key: Option<String>,
+    #[serde(default)]
+    payload: Value,
+}
+
+async fn operations_plan(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+    Json(body): Json<BffPlanBody>,
+) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    let idem = body
+        .idempotency_key
+        .unwrap_or_else(|| format!("idem_{}", random_hex(12).unwrap_or_else(|_| req_id.clone())));
+
+    // Handle strictly bounded local user-systemd service lifecycle actions.
+    if matches!(
+        body.action.as_str(),
+        "service.start" | "service.stop" | "service.restart"
+    ) {
+        let unit_status = lifecycle::status(instance.clone()).await;
+        if unit_status["adapter_supported"] != true {
+            return json_err(
+                StatusCode::NOT_IMPLEMENTED,
+                &req_id,
+                "not_supported",
+                "user systemd unit is not installed or systemd user bus is unavailable; use controlled product CLI",
+            );
+        }
+        let plan_id = format!("lpln_{}", random_hex(12).unwrap_or_else(|_| req_id.clone()));
+        let mut plans = state.local_plans.lock().await;
+        plans.retain(|_, p| !p.consumed && p.expires_at > Instant::now());
+        plans.insert(
+            plan_id.clone(),
+            LocalPlan {
+                alias: instance.alias.clone(),
+                actor_id: rec.actor_id,
+                session_id: rec.session_id,
+                action: body.action.clone(),
+                idempotency_key: idem.clone(),
+                expires_at: Instant::now() + Duration::from_secs(180),
+                consumed: false,
+            },
+        );
+        return json_ok(
+            &req_id,
+            json!({
+                "idempotency_key": idem,
+                "plan": {
+                    "plan_id": plan_id,
+                    "action": body.action,
+                    "expected_revision": "local-unit",
+                    "confirmation_required": true,
+                    "high_risk": true,
+                    "impact": {
+                        "summary": format!("Execute {} on registered user unit {}", body.action, instance.unit_name),
+                        "affected_objects": [instance.unit_name],
+                        "affects_connections": body.action != "service.start",
+                        "requires_restart": true,
+                        "diff": {"unit": instance.unit_name, "action": body.action},
+                        "warnings": ["Operates only on this registered instance's owned user systemd unit."],
+                    }
+                }
+            }),
+        );
+    }
+
+    let payload = if body.payload.is_null() {
+        json!({})
+    } else {
+        body.payload
+    };
+    let params = json!({
+        "actor_id": rec.actor_id,
+        "session_id": rec.session_id,
+        "action": body.action,
+        "resource_id": body.resource_id,
+        "if_revision": body.if_revision,
+        "if_digest": body.if_digest,
+        "idempotency_key": idem,
+        "payload": payload,
+    });
+    match call_v2(
+        instance,
+        &req_id,
+        "operations.plan",
+        params,
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "idempotency_key": idem,
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "plan": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BffCommitBody {
+    idempotency_key: String,
+    #[serde(default)]
+    expected_revision: Option<String>,
+    #[serde(default)]
+    expected_digest: Option<String>,
+    confirm: bool,
+}
+
+async fn operations_commit(
+    State(state): State<Shared>,
+    RoutePath((alias, plan_id)): RoutePath<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<BffCommitBody>,
+) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+
+    // Handle bounded local user-systemd lifecycle plan.
+    if plan_id.starts_with("lpln_") {
+        if !body.confirm {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &req_id,
+                "validation_failed",
+                "explicit confirmation required",
+            );
+        }
+        let action_name = {
+            let mut plans = state.local_plans.lock().await;
+            let Some(plan) = plans.get_mut(&plan_id) else {
+                return json_err(StatusCode::NOT_FOUND, &req_id, "not_found", "unknown plan");
+            };
+            if plan.consumed {
+                return json_err(
+                    StatusCode::CONFLICT,
+                    &req_id,
+                    "plan_consumed",
+                    "plan already consumed",
+                );
+            }
+            if plan.expires_at <= Instant::now() {
+                return json_err(
+                    StatusCode::CONFLICT,
+                    &req_id,
+                    "plan_expired",
+                    "plan expired",
+                );
+            }
+            if plan.alias != instance.alias
+                || plan.actor_id != rec.actor_id
+                || plan.session_id != rec.session_id
+                || plan.idempotency_key != body.idempotency_key
+            {
+                return json_err(
+                    StatusCode::CONFLICT,
+                    &req_id,
+                    "plan_mismatch",
+                    "plan session or alias mismatch",
+                );
+            }
+            plan.consumed = true;
+            plan.action.clone()
+        };
+        let sub = match action_name.as_str() {
+            "service.start" => "start",
+            "service.stop" => "stop",
+            "service.restart" => "restart",
+            _ => {
+                return json_err(
+                    StatusCode::NOT_IMPLEMENTED,
+                    &req_id,
+                    "not_supported",
+                    "unsupported service action",
+                );
+            }
+        };
+        let result = lifecycle::control(instance.clone(), sub).await;
+        let (outcome, err_code, resp) = match result {
+            Ok(summary) => (
+                "succeeded".to_owned(),
+                None,
+                json_ok(
+                    &req_id,
+                    json!({
+                        "operation": {
+                            "operation_id": format!("lop_{}", &req_id),
+                            "plan_id": plan_id,
+                            "action": action_name,
+                            "state": "succeeded",
+                            "has_delivery": false,
+                            "summary": summary,
+                        }
+                    }),
+                ),
+            ),
+            Err(e) => {
+                let code = e.to_string();
+                (
+                    "failed".to_owned(),
+                    Some(code.clone()),
+                    json_err(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        &req_id,
+                        &code,
+                        "systemd user lifecycle action failed",
+                    ),
+                )
+            }
+        };
+        state.audit.lock().await.record(AuditEntry {
+            timestamp: utc_now(),
+            request_id: req_id,
+            actor_id: rec.actor_id,
+            alias: instance.alias.clone(),
+            instance_id: instance.instance_id.to_string(),
+            action: action_name,
+            plan_id: Some(plan_id),
+            operation_id: None,
+            revision_before: None,
+            revision_after: None,
+            outcome,
+            error_code: err_code,
+        });
+        return resp;
+    }
+
+    let params = json!({
+        "actor_id": rec.actor_id,
+        "session_id": rec.session_id,
+        "plan_id": plan_id,
+        "idempotency_key": body.idempotency_key,
+        "expected_revision": body.expected_revision,
+        "expected_digest": body.expected_digest,
+        "confirm": body.confirm,
+    });
+    match call_v2(
+        instance,
+        &req_id,
+        "operations.commit",
+        params,
+        Duration::from_secs(60),
+    )
+    .await
+    {
+        Ok(ok) => {
+            let op_state = ok.result["state"].as_str().unwrap_or("unknown").to_owned();
+            let action_str = ok.result["action"].as_str().unwrap_or("unknown").to_owned();
+            let op_id = ok.result["operation_id"].as_str().map(ToOwned::to_owned);
+            let rev_before = ok.result["revision_before"].as_str().map(ToOwned::to_owned);
+            let rev_after = ok.result["revision_after"].as_str().map(ToOwned::to_owned);
+            let err_code = ok
+                .result
+                .get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: rec.actor_id,
+                alias: instance.alias.clone(),
+                instance_id: instance.instance_id.to_string(),
+                action: action_str,
+                plan_id: Some(plan_id),
+                operation_id: op_id,
+                revision_before: rev_before,
+                revision_after: rev_after,
+                outcome: op_state,
+                error_code: err_code,
+            });
+            json_ok(
+                &req_id,
+                json!({
+                    "revision": ok.revision,
+                    "observed_at": ok.observed_at,
+                    "operation": ok.result,
+                }),
+            )
+        }
+        Err(err) => {
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: rec.actor_id,
+                alias: instance.alias.clone(),
+                instance_id: instance.instance_id.to_string(),
+                action: "operations.commit".into(),
+                plan_id: Some(plan_id),
+                operation_id: None,
+                revision_before: body.expected_revision,
+                revision_after: err.revision.clone(),
+                outcome: "rejected".into(),
+                error_code: Some(err.code.clone()),
+            });
+            map_v2_error(&req_id, err)
+        }
+    }
+}
+
+async fn operations_get(
+    State(state): State<Shared>,
+    RoutePath((alias, id)): RoutePath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_v2_read(
+        &state,
+        &headers,
+        &alias,
+        "operations.get",
+        json!({"id": id}),
+    )
+    .await
+}
+
+async fn operations_delivery(
+    State(state): State<Shared>,
+    RoutePath((alias, id)): RoutePath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    let params = json!({
+        "actor_id": rec.actor_id,
+        "session_id": rec.session_id,
+        "operation_id": id,
+    });
+    match call_v2(
+        instance,
+        &req_id,
+        "operations.delivery",
+        params,
+        Duration::from_secs(5),
+    )
+    .await
+    {
+        Ok(ok) => {
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: rec.actor_id,
+                alias: instance.alias.clone(),
+                instance_id: instance.instance_id.to_string(),
+                action: "operations.delivery".into(),
+                plan_id: None,
+                operation_id: Some(id),
+                revision_before: None,
+                revision_after: None,
+                outcome: "consumed".into(),
+                error_code: None,
+            });
+            json_ok(&req_id, json!({"delivery": ok.result}))
+        }
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+async fn origin_guard(State(state): State<Shared>, req: Request, next: Next) -> Response {
+    if !headers_ok(req.headers(), &state.authority, req.method()) {
+        let req_id = new_request_id();
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_origin",
+            "request Host or Origin does not match local loopback origin",
+        );
+    }
+    next.run(req).await
+}
+
+fn build_router(shared: Shared) -> Router {
+    let guard_state = shared.clone();
+    Router::new()
+        .route(
+            "/api/v1/session",
+            post(session_login).get(session_get).delete(session_logout),
+        )
+        .route(
+            "/api/v1/preferences",
+            get(preferences_get).put(preferences_put),
+        )
+        .route("/api/v1/skins", get(skins_get))
+        .route("/api/v1/skins/validate", post(skins_validate))
+        .route("/api/v1/instances", get(instances_list))
+        .route(
+            "/api/v1/instances/{alias}/capabilities",
+            get(instance_capabilities),
+        )
+        .route("/api/v1/instances/{alias}/status", get(instance_status))
+        .route("/api/v1/instances/{alias}/snapshot", get(instance_snapshot))
+        .route(
+            "/api/v1/instances/{alias}/users",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "users.list")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/users/{id}",
+            get(|s, p, h| get_by_id_endpoint(s, p, h, "users.get")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/devices",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "devices.list")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/devices/{id}",
+            get(|s, p, h| get_by_id_endpoint(s, p, h, "devices.get")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/subscriptions",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "subscriptions.list")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/subscriptions/{id}",
+            get(|s, p, h| get_by_id_endpoint(s, p, h, "subscriptions.get")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/routing",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "routing.policy")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/rules/catalog",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "rules.catalog")),
+        )
+        .route("/api/v1/instances/{alias}/rules/search", post(rules_search))
+        .route(
+            "/api/v1/instances/{alias}/rules/explain",
+            post(rules_explain),
+        )
+        .route(
+            "/api/v1/instances/{alias}/federation/pairs",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "federation.pairs")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/federation/grants",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "federation.grants")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/endpoints",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "endpoints.list")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/endpoints/{id}",
+            get(|s, p, h| get_by_id_endpoint(s, p, h, "endpoints.get")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/cores",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "cores.catalog")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/certificates",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "certificates.status")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/beacon",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "beacon.status")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/lifecycle",
+            get(instance_lifecycle),
+        )
+        .route(
+            "/api/v1/instances/{alias}/diagnostics",
+            get(|s, p, q, h| list_endpoint(s, p, q, h, "diagnostics.summary")),
+        )
+        .route("/api/v1/instances/{alias}/audit", get(instance_audit))
+        .route(
+            "/api/v1/instances/{alias}/operations/plan",
+            post(operations_plan),
+        )
+        .route(
+            "/api/v1/instances/{alias}/operations/{plan_id}/commit",
+            post(operations_commit),
+        )
+        .route(
+            "/api/v1/instances/{alias}/operations/{id}",
+            get(operations_get),
+        )
+        .route(
+            "/api/v1/instances/{alias}/operations/{id}/delivery",
+            post(operations_delivery),
+        )
+        .fallback(get(static_handler))
+        .layer(middleware::from_fn_with_state(guard_state, origin_guard))
+        .with_state(shared)
 }
 
 #[tokio::main]
@@ -917,37 +1363,41 @@ async fn main() -> Result<()> {
     );
     let mut instances = BTreeMap::new();
     for value in &options.instances {
-        let instance = declared(value)?;
+        let instance = parse_declared(value)?;
         ensure!(
             instances.insert(instance.alias.clone(), instance).is_none(),
             "duplicate alias"
         );
     }
-    let code = token()?;
+    let state_dir = resolve_console_state_dir(options.data_dir)?;
+    let admin_code = random_hex(32)?;
+    let readonly_code = if options.enable_readonly_code {
+        Some(random_hex(32)?)
+    } else {
+        None
+    };
     let shared = Shared {
         instances,
         authority,
-        login: Arc::new(Mutex::new(Some((
-            code.clone(),
-            Instant::now() + LOGIN_LIFE,
-        )))),
+        read_only_global: options.read_only,
+        login: Arc::new(Mutex::new(LoginState::new(
+            admin_code.clone(),
+            readonly_code.clone(),
+        ))),
         sessions: Arc::new(Mutex::new(BTreeMap::new())),
+        preferences: Arc::new(Mutex::new(PreferenceStore::open(&state_dir))),
+        audit: Arc::new(Mutex::new(AuditLog::open(&state_dir))),
+        local_plans: Arc::new(Mutex::new(BTreeMap::new())),
     };
-    let app = Router::new()
-        .route("/", get(index))
-        .route("/assets/app.js", get(script))
-        .route("/assets/index.css", get(style))
-        .route("/api/login", post(login))
-        .route("/api/logout", post(logout))
-        .route("/api/instances", get(registry))
-        .route("/api/instances/{alias}/snapshot", get(snapshot))
-        .fallback(missing)
-        .with_state(shared);
+    let app = build_router(shared);
     let listener = TcpListener::bind(options.listen)
         .await
         .context("bind local Console")?;
     eprintln!("FTL Nav Console at http://{}", listener.local_addr()?);
-    eprintln!("One-time login code (valid 10 minutes): {code}");
+    eprintln!("One-time login code (valid 10 minutes): {admin_code}");
+    if let Some(ro) = readonly_code {
+        eprintln!("One-time read-only login code (valid 10 minutes): {ro}");
+    }
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -955,6 +1405,8 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapter::exchange;
+    use tokio::{io::AsyncReadExt, net::UnixStream};
 
     #[tokio::test]
     async fn closed_peer_is_ambiguous_only_before_the_first_page() {
@@ -966,7 +1418,9 @@ mod tests {
             };
             let (client, peer) = UnixStream::pair().unwrap();
             drop(peer);
-            let err = exchange(client, b"{}", offset, 64).await.unwrap_err();
+            let err = exchange(client, b"{}", offset, 64, Duration::from_secs(2))
+                .await
+                .unwrap_err();
             assert_eq!(err.to_string(), expected);
             let (client, mut peer) = UnixStream::pair().unwrap();
             let server = tokio::spawn(async move {
@@ -974,7 +1428,9 @@ mod tests {
                 peer.read_to_end(&mut request).await.unwrap();
                 assert_eq!(request, b"{}");
             });
-            let err = exchange(client, b"{}", offset, 64).await.unwrap_err();
+            let err = exchange(client, b"{}", offset, 64, Duration::from_secs(2))
+                .await
+                .unwrap_err();
             server.await.unwrap();
             assert_eq!(err.to_string(), expected);
         }
@@ -992,10 +1448,77 @@ mod tests {
     #[test]
     fn browser_cannot_supply_a_state_path() {
         let valid = "lab,hub,00000000-0000-4000-8000-000000000001,/tmp/lab";
-        assert!(declared(valid).is_ok());
-        assert!(declared("../../other,hub,00000000-0000-4000-8000-000000000001,/tmp/lab").is_err());
-        assert!(declared("lab,pilot,00000000-0000-4000-8000-000000000001,/tmp/lab").is_err());
-        assert!(declared("lab,hub,00000000-0000-4000-8000-000000000001,relative").is_err());
-        assert!(declared("lab,hub,00000000-0000-4000-8000-000000000001,/tmp/../other").is_err());
+        assert!(parse_declared(valid).is_ok());
+        assert!(
+            parse_declared("../../other,hub,00000000-0000-4000-8000-000000000001,/tmp/lab")
+                .is_err()
+        );
+        assert!(parse_declared("lab,pilot,00000000-0000-4000-8000-000000000001,/tmp/lab").is_err());
+        assert!(parse_declared("lab,hub,00000000-0000-4000-8000-000000000001,relative").is_err());
+        assert!(
+            parse_declared("lab,hub,00000000-0000-4000-8000-000000000001,/tmp/../other").is_err()
+        );
+    }
+
+    #[test]
+    fn login_code_one_time_expiry_and_rate_limit() {
+        let now = Instant::now();
+        let mut login = LoginState::new("admin123".into(), Some("view123".into()));
+        for _ in 0..4 {
+            assert_eq!(login.verify("wrong", now).unwrap_err(), "invalid_code");
+        }
+        assert_eq!(login.verify("wrong", now).unwrap_err(), "rate_limited");
+        // Still locked even with right code during lockout.
+        assert_eq!(login.verify("admin123", now).unwrap_err(), "rate_limited");
+        // After lockout, valid code succeeds once and is consumed.
+        let after = now + Duration::from_secs(61);
+        assert_eq!(login.verify("admin123", after).unwrap(), Role::Admin);
+        assert_eq!(login.verify("admin123", after).unwrap_err(), "invalid_code");
+        // Read-only code still works once.
+        assert_eq!(login.verify("view123", after).unwrap(), Role::ReadOnly);
+    }
+
+    #[test]
+    fn headers_reject_dns_rebinding_and_forwarded_headers() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("127.0.0.1:38080"));
+        assert!(headers_ok(&h, "127.0.0.1:38080", &Method::GET));
+        assert!(!headers_ok(&h, "127.0.0.1:38080", &Method::POST));
+
+        h.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://127.0.0.1:38080"),
+        );
+        assert!(headers_ok(&h, "127.0.0.1:38080", &Method::POST));
+
+        let mut evil = h.clone();
+        evil.insert(header::ORIGIN, HeaderValue::from_static("http://evil.test"));
+        assert!(!headers_ok(&evil, "127.0.0.1:38080", &Method::POST));
+
+        let mut fwd = h.clone();
+        fwd.insert("x-forwarded-host", HeaderValue::from_static("evil.test"));
+        assert!(!headers_ok(&fwd, "127.0.0.1:38080", &Method::GET));
+    }
+
+    #[test]
+    fn skin_validation_rejects_injection_and_unknown_schema() {
+        let good = serde_json::to_value(&appearance::builtin_skins()[0]).unwrap();
+        assert!(validate_skin(&good).is_ok());
+
+        let mut bad_schema = good.clone();
+        bad_schema["schema"] = json!("ftlnav.console.skin.v99");
+        assert!(validate_skin(&bad_schema).is_err());
+
+        let mut xss = good.clone();
+        xss["localizedName"]["en"] = json!("<script>alert(1)</script>");
+        assert!(validate_skin(&xss).is_err());
+
+        let mut ext_url = good.clone();
+        ext_url["localizedName"]["en"] = json!("url(https://evil.test/a.css)");
+        assert!(validate_skin(&ext_url).is_err());
+
+        let mut extra = good;
+        extra["customCss"] = json!("body { display: none }");
+        assert!(validate_skin(&extra).is_err());
     }
 }

@@ -4,7 +4,7 @@ Console 当前为私有工程候选。公开安装入口及下载 feed 尚未启
 
 ## 离线安装
 
-取得经过审查的 Linux x86_64 归档及候选清单内完整 SHA-256 和字节数。普通用户运行 `python3 install.py --archive /absolute/path/ftlnav-console-linux-x86_64-SHA.tar.gz --sha256 FULL_SHA256 --bytes ARCHIVE_BYTES --version 0.1.0-alpha.1`。目标目录与 feed 选项见 `python3 install.py --help`。安装器先核对摘要、体积、归档结构、版本、平台和权限，再更新用户二进制。它不会初始化或修改 Hub/Outpost 状态。
+取得经过审查的 Linux x86_64 归档及候选清单内完整 SHA-256 和字节数。普通用户运行 `python3 install.py --archive /absolute/path/ftlnav-console-linux-x86_64-SHA.tar.gz --sha256 FULL_SHA256 --bytes ARCHIVE_BYTES --version 0.1.0-alpha.2`。目标目录与 feed 选项见 `python3 install.py --help`。安装器先核对摘要、体积、归档结构、版本、平台和权限，再更新用户二进制。它不会初始化或修改 Hub/Outpost 状态。
 
 ## 启动
 
@@ -19,6 +19,10 @@ ftlnav-console --instance 'home,hub,00000000-0000-0000-0000-000000000001,/home/o
 
 面板提供刷新和语言切换。一个服务离线不会影响其他实例。旧产品没有 admin socket 时显示“本机接口不可用”，Console 不推断其服务或版本；接口明确返回 not_supported 时才显示“版本暂不支持”。Console 不回退到 SQLite 或 CLI 文本。
 
-## 运维
+## 运维、升级与回退
 
-Ctrl+C 停止 Console。重启后原会话失效，会得到新的登录码。面板没有 Hub/Outpost 写入操作。需要改动时，在相同授权系统账户下使用产品 CLI。排障时核对实例 UUID、目录、目录和 socket 属主、`admin.sock` 可用性。安装后运行无需 Node.js、Docker 或外部数据库。
+Ctrl+C 停止 Console。重启后原会话失效，会生成新的登录码。传入 `--read-only` 可全局禁用写入，传入 `--enable-readonly-code` 可额外签发独立只读登录码。
+
+已认证管理员会话可通过两阶段计划/确认及一次性受保护交付管理已登记的 Local Admin API v2 实例（`ftlnav-hub >= 0.1.0-rc.8`、`ftlnav-outpost >= 0.1.0-rc.7`）；仅支持 Local Admin v1 的旧实例自动保持严格只读。首次初始化（`init`）、外部证书导入、备份恢复与二进制更新仍保留在受控 CLI 边界内。
+
+停止或卸载 Console 不会影响 Hub、Outpost、联邦同步或代理转发。如需回退至 `0.1.0-alpha.1`，先停止 Console，再使用对应版本的已核验归档、`install.py`、SHA-256 和字节数重新安装；`$XDG_STATE_HOME/ftlnav-console` 下的偏好与脱敏审计文件独立于 Hub/Outpost 数据。安装后运行无需 Node.js、Docker 或外部数据库。

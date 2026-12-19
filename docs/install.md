@@ -4,7 +4,7 @@ Console is currently a private engineering candidate. The public install endpoin
 
 ## Offline installation
 
-Use the reviewed Linux x86_64 archive and its full SHA-256 and byte count from the same candidate manifest. As an unprivileged user, run `python3 install.py --archive /absolute/path/ftlnav-console-linux-x86_64-SHA.tar.gz --sha256 FULL_SHA256 --bytes ARCHIVE_BYTES --version 0.1.0-alpha.1`. Run `python3 install.py --help` for destination and feed options. The installer verifies checksum, archive size, structure, version, platform and permissions before replacing the user binary. It does not initialize or modify Hub/Outpost state.
+Use the reviewed Linux x86_64 archive and its full SHA-256 and byte count from the same candidate manifest. As an unprivileged user, run `python3 install.py --archive /absolute/path/ftlnav-console-linux-x86_64-SHA.tar.gz --sha256 FULL_SHA256 --bytes ARCHIVE_BYTES --version 0.1.0-alpha.2`. Run `python3 install.py --help` for destination and feed options. The installer verifies checksum, archive size, structure, version, platform and permissions before replacing the user binary. It does not initialize or modify Hub/Outpost state.
 
 ## Start
 
@@ -19,6 +19,10 @@ The UUIDs above are synthetic examples. Replace them with actual local values, t
 
 Refresh and language selection are in the panel. One service going offline does not stop the other. An older product without an admin socket appears as Local API unavailable; Console cannot infer its service or version. An explicit not_supported response appears as version unsupported. It does not fall back to reading SQLite or CLI text.
 
-## Operation
+## Operation, upgrade, and rollback
 
-Stop Console with Ctrl+C. Login sessions disappear on restart. Restart to obtain a new one-time code. The browser has no write control over Hub or Outpost. Run their CLI from the same authorized operating-system account when changes are needed. For diagnostics, verify the declared instance UUID and state directory, service ownership and `admin.sock` availability. Keep a browser tunnel local to the intended user. No Node.js, Docker or external database is needed after installation.
+Stop Console with Ctrl+C. Login sessions disappear on restart. Restart to obtain a new one-time code. Pass `--read-only` to disable all write actions globally, or `--enable-readonly-code` to issue a separate viewer login code alongside the admin code.
+
+Authorized admin sessions manage registered Local Admin API v2 instances (`ftlnav-hub >= 0.1.0-rc.8`, `ftlnav-outpost >= 0.1.0-rc.7`) through two-phase plan/confirm operations and one-time protected secret delivery. Legacy Local Admin v1 instances remain strictly read-only. Initial setup (`init`), external certificate import, backup restore, and binary updates remain controlled CLI operations.
+
+Stopping or uninstalling Console does not interrupt Hub, Outpost, federation, or active proxy forwarding. To roll back to `0.1.0-alpha.1`, stop Console and reinstall the reviewed `0.1.0-alpha.1` archive using its verified `install.py`, SHA-256, and byte count; Console preference files under `$XDG_STATE_HOME/ftlnav-console` are non-secret and independent of Hub/Outpost databases. No Node.js, Docker or external database is needed after installation.
