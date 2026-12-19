@@ -46,7 +46,7 @@ importers:
 packages:
 
   '@dashboard-collections/framework@file:.framework-cache/dashboard-collections-framework-0.3.0-rc.2.tgz':
-    resolution: {integrity: sha512-crUBbn0k2K9UAshFuSQUJbKHM147ksVgl4B9gws0jTRTzBaogNudHw/YoFKV9o08sMLQli8fkE8XMIjYx1DCYQ==, tarball: file:.framework-cache/dashboard-collections-framework-0.3.0-rc.2.tgz}
+    resolution: {integrity: sha512-pSIIbTC2Iju2wTFiMsAz2/hGsSm5e4ti9OPC4wDR/H8vEF0ZT0rqaKX+6p4FFUz2YkqWACzRDhpIvR++4xQYKg==, tarball: file:.framework-cache/dashboard-collections-framework-0.3.0-rc.2.tgz}
     version: 0.3.0-rc.2
     engines: {node: '>=22.12'}
     peerDependencies:

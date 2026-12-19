@@ -15,7 +15,7 @@ framework_commit=3a81996acb240772b775528179a31cd6ccbfe30c
 framework_lock_sha=973922f0fc687f268ae5adc04cc1897a8df9f608ba44d58c1e679c451f59f6ce
 framework_tgz_name=dashboard-collections-framework-0.3.0-rc.2.tgz
 framework_tgz_bytes=289391
-framework_tgz_sha=1fbb14c0ada85bc007694de849c8b90b832e12d8294794af46e8094272381ce3
+framework_tgz_sha=e5259d0ca37803eb06bd47f774336484a08f679eba10bf2e59b84e920fc8f774
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
