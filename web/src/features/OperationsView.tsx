@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Archive, Play, Radio, RefreshCw, RotateCw, ShieldCheck, Square, Terminal } from 'lucide-react'
 import { api, ApiError, type InstanceSummary, type OperationRecord } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
@@ -114,10 +114,10 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
         <article className="panel">
           <h2>{t.lifecycleTitle}</h2>
           <dl className="kv-list">
-            <div><dt>Daemon Online</dt><dd>{lifecycle?.daemon_online ? t.yes : t.no}</dd></div>
-            <div><dt>Owned User Unit</dt><dd><code>{String(unitAdapter?.unit ?? '—')}</code></dd></div>
-            <div><dt>Unit Installed</dt><dd>{unitAdapter?.installed ? t.yes : t.no}</dd></div>
-            <div><dt>Active State</dt><dd>{String(unitAdapter?.active_state ?? unitAdapter?.reason ?? '—')}</dd></div>
+            <div><dt>{t.daemonOnlineLabel}</dt><dd>{lifecycle?.daemon_online ? t.yes : t.no}</dd></div>
+            <div><dt>{t.ownedUserUnitLabel}</dt><dd><code>{String(unitAdapter?.unit ?? '—')}</code></dd></div>
+            <div><dt>{t.unitInstalledLabel}</dt><dd>{unitAdapter?.installed ? t.yes : t.no}</dd></div>
+            <div><dt>{t.activeStateLabel}</dt><dd>{translateStatus(String(unitAdapter?.active_state ?? unitAdapter?.reason ?? '—'), t)}</dd></div>
           </dl>
           {canWrite && unitSupported ? (
             <div className="inline-actions">
@@ -178,15 +178,15 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
               {certRows.map((c, idx) => (
                 <li key={idx}>
                   <strong>{String(c.role)}</strong>:{' '}
-                  <span className={`pill ${c.status === 'current' ? 'good' : 'warn'}`}>{String(c.status)}</span> ·{' '}
+                  <span className={`pill ${c.status === 'current' ? 'good' : 'warn'}`}>{translateStatus(String(c.status ?? 'unknown'), t)}</span> ·{' '}
                   {String(c.expires_at ?? '—')}
                 </li>
               ))}
             </ul>
           )}
           <dl className="kv-list">
-            <div><dt>Managed Renewable</dt><dd>{certs?.managed_renewable ? t.yes : t.no}</dd></div>
-            <div><dt>Next Renewal</dt><dd>{String(certs?.next_scheduled_renewal ?? '—')}</dd></div>
+            <div><dt>{t.managedRenewableLabel}</dt><dd>{certs?.managed_renewable ? t.yes : t.no}</dd></div>
+            <div><dt>{t.nextRenewalLabel}</dt><dd>{String(certs?.next_scheduled_renewal ?? '—')}</dd></div>
           </dl>
           {writable && (
             <div className="inline-actions">
@@ -231,10 +231,10 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
           <article className="panel">
             <h2>{t.beaconTitle}</h2>
             <dl className="kv-list">
-              <div><dt>Mode</dt><dd><code>{String(beacon?.mode ?? '—')}</code></dd></div>
-              <div><dt>Status</dt><dd>{String(beacon?.status ?? '—')}</dd></div>
-              <div><dt>SNI</dt><dd><code>{String(beacon?.server_name ?? '—')}</code></dd></div>
-              <div><dt>Port</dt><dd><code>{String(beacon?.port ?? '—')}</code></dd></div>
+              <div><dt>{t.beaconModeLabel}</dt><dd><code>{String(beacon?.mode ?? '—')}</code></dd></div>
+              <div><dt>{t.beaconStatusLabel}</dt><dd>{translateStatus(String(beacon?.status ?? '—'), t)}</dd></div>
+              <div><dt>{t.beaconSniLabel}</dt><dd><code>{String(beacon?.server_name ?? '—')}</code></dd></div>
+              <div><dt>{t.beaconPortLabel}</dt><dd><code>{String(beacon?.port ?? '—')}</code></dd></div>
             </dl>
             {writable && beacon?.mode === 'managed' && (
               <div className="inline-actions">
@@ -326,10 +326,10 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
         </h2>
         <p className="muted-text">{t.controlledCliNote}</p>
         <ul className="plain-list mono-list">
-          <li><code>ftlnav-{instance.product} init</code> — first-time instance initialization &amp; key generation</li>
-          <li><code>ftlnav-{instance.product} cert setup / cert import</code> — private key or DNS/Cloudflare token import</li>
-          <li><code>ftlnav-{instance.product} backup restore &lt;FILE&gt;</code> — controlled configuration rebuild</li>
-          <li><code>ftlnav-{instance.product} update</code> — verified candidate install &amp; binary rollback</li>
+          <li><code>ftlnav-{instance.product} init</code> — {t.cliInitDesc}</li>
+          <li><code>ftlnav-{instance.product} cert setup / cert import</code> — {t.cliCertDesc}</li>
+          <li><code>ftlnav-{instance.product} backup restore &lt;FILE&gt;</code> — {t.cliRestoreDesc}</li>
+          <li><code>ftlnav-{instance.product} update</code> — {t.cliUpdateDesc}</li>
         </ul>
         <p className="muted-text">{t.nativePairingNotice}</p>
       </article>
@@ -341,12 +341,12 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
           <table>
             <thead>
               <tr>
-                <th>Time</th>
-                <th>Source</th>
-                <th>Actor</th>
-                <th>Action</th>
-                <th>Outcome</th>
-                <th>ID / Error</th>
+                <th>{t.colTime}</th>
+                <th>{t.colSource}</th>
+                <th>{t.colActor}</th>
+                <th>{t.colAction}</th>
+                <th>{t.colOutcome}</th>
+                <th>{t.colIdError}</th>
               </tr>
             </thead>
             <tbody>
@@ -361,12 +361,12 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
                   {consoleAudit.map((row, idx) => (
                     <tr key={`c-${idx}`}>
                       <td><small>{String(row.timestamp ?? '')}</small></td>
-                      <td><span className="pill subtle">console</span></td>
+                      <td><span className="pill subtle">{t.sourceConsole}</span></td>
                       <td><code>{String(row.actor_id ?? '')}</code></td>
                       <td><code>{String(row.action ?? '')}</code></td>
                       <td>
                         <span className={`pill ${row.outcome === 'succeeded' || row.outcome === 'consumed' ? 'good' : 'warn'}`}>
-                          {String(row.outcome ?? '')}
+                          {translateStatus(String(row.outcome ?? ''), t)}
                         </span>
                       </td>
                       <td>
@@ -381,7 +381,7 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
                       <td><code>{op.actor_id ?? ''}</code></td>
                       <td><code>{op.action}</code></td>
                       <td>
-                        <span className={`pill ${op.state === 'succeeded' ? 'good' : 'warn'}`}>{op.state}</span>
+                        <span className={`pill ${op.state === 'succeeded' ? 'good' : 'warn'}`}>{translateStatus(op.state, t)}</span>
                       </td>
                       <td>
                         <code>{op.operation_id}</code>

@@ -1142,6 +1142,11 @@ async fn operations_commit(
             )
         }
         Err(err) => {
+            let outcome = if err.code == "outcome_unknown" || err.code == "timeout" {
+                "outcome_unknown"
+            } else {
+                "rejected"
+            };
             state.audit.lock().await.record(AuditEntry {
                 timestamp: utc_now(),
                 request_id: req_id.clone(),
@@ -1153,7 +1158,7 @@ async fn operations_commit(
                 operation_id: None,
                 revision_before: body.expected_revision,
                 revision_after: err.revision.clone(),
-                outcome: "rejected".into(),
+                outcome: outcome.into(),
                 error_code: Some(err.code.clone()),
             });
             map_v2_error(&req_id, err)

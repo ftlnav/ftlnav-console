@@ -1,6 +1,6 @@
 import QRCode from 'qrcode'
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Copy, Download, Eye, ShieldAlert, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Copy, Download, Eye, RefreshCw, ShieldAlert, X } from 'lucide-react'
 import {
   api,
   ApiError,
@@ -8,7 +8,7 @@ import {
   type OperationPlan,
   type OperationRecord,
 } from '../api/client.ts'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 export interface PendingOperationRequest {
   alias: string
@@ -25,9 +25,10 @@ interface Props {
   t: ConsoleMessages
   onClose: () => void
   onCommitted: (record: OperationRecord) => void
+  onRefreshState?: () => void
 }
 
-export function OperationModal({ request, t, onClose, onCommitted }: Props) {
+export function OperationModal({ request, t, onClose, onCommitted, onRefreshState }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [phase, setPhase] = useState<'planning' | 'preview' | 'committing' | 'done' | 'error'>('planning')
   const [plan, setPlan] = useState<OperationPlan | null>(null)
@@ -35,6 +36,9 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
   const [confirmed, setConfirmed] = useState(false)
   const [errorText, setErrorText] = useState('')
   const [isConflict, setIsConflict] = useState(false)
+  const [isOutcomeUnknown, setIsOutcomeUnknown] = useState(false)
+  const [readingBack, setReadingBack] = useState(false)
+  const [readBackNote, setReadBackNote] = useState('')
   const [operation, setOperation] = useState<OperationRecord | null>(null)
   const [delivery, setDelivery] = useState<DeliveryPayload | null>(null)
   const [qrDataUrl, setQrDataUrl] = useState<string>('')
@@ -51,6 +55,9 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
     setConfirmed(false)
     setErrorText('')
     setIsConflict(false)
+    setIsOutcomeUnknown(false)
+    setReadingBack(false)
+    setReadBackNote('')
     setOperation(null)
     setDelivery(null)
     setQrDataUrl('')
@@ -118,6 +125,8 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
     setPhase('committing')
     setErrorText('')
     setIsConflict(false)
+    setIsOutcomeUnknown(false)
+    setReadBackNote('')
     try {
       const res = await api.commitOperation(request.alias, plan.plan_id, {
         idempotency_key: idempotencyKey,
@@ -126,16 +135,52 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
         confirm: true,
       })
       setOperation(res.operation)
+      setIsOutcomeUnknown(
+        res.operation.state === 'outcome_unknown' || res.operation.state === 'running',
+      )
       setPhase('done')
       onCommitted(res.operation)
     } catch (err) {
       if (err instanceof ApiError) {
         setIsConflict(err.code === 'revision_conflict' || err.code === 'plan_expired')
+        setIsOutcomeUnknown(
+          err.code === 'outcome_unknown' || err.code === 'timeout' || err.status === 504,
+        )
         setErrorText(`${err.code}: ${err.message}`)
       } else {
+        setIsOutcomeUnknown(true)
         setErrorText(String(err))
       }
       setPhase('error')
+    }
+  }
+
+  const handleReadBack = async () => {
+    if (!request || readingBack) return
+    setReadingBack(true)
+    setReadBackNote('')
+    try {
+      const audit = await api.getAudit(request.alias)
+      const ops = audit.product_operations?.items ?? []
+      const matched = ops.find(
+        op =>
+          (operation && op.operation_id === operation.operation_id) ||
+          (plan && op.plan_id === plan.plan_id),
+      )
+      onRefreshState?.()
+      if (matched) {
+        setOperation(matched)
+        setIsOutcomeUnknown(matched.state === 'outcome_unknown' || matched.state === 'running')
+        setPhase('done')
+        setReadBackNote(t.readBackFound)
+        onCommitted(matched)
+      } else {
+        setReadBackNote(t.readBackNotFound)
+      }
+    } catch (err) {
+      setReadBackNote(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      setReadingBack(false)
     }
   }
 
@@ -211,11 +256,31 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
           {phase === 'planning' && <p role="status">{t.planning}</p>}
 
           {phase === 'error' && (
-            <div className="alert-box danger" role="alert">
-              <ShieldAlert size={18} />
+            <div
+              className={`alert-box ${isOutcomeUnknown ? 'warn' : 'danger'}`}
+              role="alert"
+              data-testid={isOutcomeUnknown ? 'outcome-unknown-alert' : 'operation-error-alert'}
+            >
+              {isOutcomeUnknown ? <AlertTriangle size={18} /> : <ShieldAlert size={18} />}
               <div>
                 <strong>{errorText}</strong>
                 {isConflict && <p>{t.conflictRetry}</p>}
+                {isOutcomeUnknown && <p>{t.outcomeUnknownBanner}</p>}
+                {readBackNote && <p className="muted-text">{readBackNote}</p>}
+                {isOutcomeUnknown && (
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="btn small"
+                      data-testid="readback-state-btn"
+                      disabled={readingBack}
+                      onClick={() => void handleReadBack()}
+                    >
+                      <RefreshCw size={13} className={readingBack ? 'spin' : ''} />{' '}
+                      {readingBack ? t.readingBackState : t.readBackState}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -273,21 +338,54 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
           {phase === 'done' && operation && (
             <div className="operation-result">
               <div
-                className={`alert-box ${operation.state === 'succeeded' ? 'good' : 'danger'}`}
+                className={`alert-box ${
+                  operation.state === 'succeeded'
+                    ? 'good'
+                    : operation.state === 'outcome_unknown' || operation.state === 'running'
+                      ? 'warn'
+                      : 'danger'
+                }`}
                 role="status"
+                data-testid={
+                  operation.state === 'outcome_unknown' ? 'outcome-unknown-result' : 'operation-done-result'
+                }
               >
-                <CheckCircle2 size={18} />
+                {operation.state === 'succeeded' ? (
+                  <CheckCircle2 size={18} />
+                ) : operation.state === 'outcome_unknown' || operation.state === 'running' ? (
+                  <AlertTriangle size={18} />
+                ) : (
+                  <ShieldAlert size={18} />
+                )}
                 <div>
                   <strong>
-                    {operation.action} · {operation.state}
+                    {operation.action} · {translateStatus(operation.state, t)}
                   </strong>
                   <p>
-                    ID: <code>{operation.operation_id}</code>
+                    {t.operationIdLabel}: <code>{operation.operation_id}</code>
                   </p>
+                  {(operation.state === 'outcome_unknown' || operation.state === 'running') && (
+                    <p>{t.outcomeUnknownBanner}</p>
+                  )}
                   {operation.error && (
                     <p>
                       {operation.error.code}: {operation.error.message}
                     </p>
+                  )}
+                  {readBackNote && <p className="muted-text">{readBackNote}</p>}
+                  {(operation.state === 'outcome_unknown' || operation.state === 'running') && (
+                    <div className="inline-actions">
+                      <button
+                        type="button"
+                        className="btn small"
+                        data-testid="readback-state-btn"
+                        disabled={readingBack}
+                        onClick={() => void handleReadBack()}
+                      >
+                        <RefreshCw size={13} className={readingBack ? 'spin' : ''} />{' '}
+                        {readingBack ? t.readingBackState : t.readBackState}
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -324,7 +422,7 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
                   {typeof delivery.content.url === 'string' && (
                     <div className="secret-row">
                       <label>
-                        <span>Subscription URL (One-Time)</span>
+                        <span>{t.deliverySubUrlLabel}</span>
                         <input
                           type="text"
                           readOnly
@@ -397,7 +495,7 @@ export function OperationModal({ request, t, onClose, onCommitted }: Props) {
                     <div className="qr-panel">
                       <img
                         src={qrDataUrl}
-                        alt="Local QR code"
+                        alt={t.localQrAlt}
                         width={220}
                         height={220}
                         data-testid="delivery-qr-img"

@@ -117,6 +117,14 @@ pub async fn call_v2(
         .await
         .map_err(|e| {
             let reason = e.to_string();
+            if method == "operations.commit" {
+                return V2Error {
+                    code: "outcome_unknown".into(),
+                    message: "commit was sent to instance but response was lost or timed out; inspect operations and live state before retrying".into(),
+                    revision: None,
+                    observed_at: None,
+                };
+            }
             let code = if reason == "no_v1_reply" {
                 "not_supported".into()
             } else {
@@ -137,11 +145,22 @@ pub async fn call_v2(
             observed_at: None,
         });
     }
-    let parsed: Value = serde_json::from_slice(&body).map_err(|_| V2Error {
-        code: "invalid_response".into(),
-        message: "malformed JSON response from instance".into(),
-        revision: None,
-        observed_at: None,
+    let parsed: Value = serde_json::from_slice(&body).map_err(|_| {
+        if method == "operations.commit" {
+            V2Error {
+                code: "outcome_unknown".into(),
+                message: "malformed commit response from instance; inspect operations and live state before retrying".into(),
+                revision: None,
+                observed_at: None,
+            }
+        } else {
+            V2Error {
+                code: "invalid_response".into(),
+                message: "malformed JSON response from instance".into(),
+                revision: None,
+                observed_at: None,
+            }
+        }
     })?;
     // Legacy v1-only daemon responds with `{"error": "not_supported"}` or `{"error": "invalid_request"}`.
     if let Some(legacy_err) = parsed.get("error").and_then(Value::as_str) {
@@ -528,4 +547,54 @@ pub async fn read_snapshot_v1(instance: &Instance) -> Result<Value> {
     }
     ensure!(merged["next_offset"].is_null(), "too_large");
     Ok(merged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::parse_declared;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use tokio::net::UnixListener;
+
+    #[tokio::test]
+    async fn commit_peer_crash_after_send_maps_to_outcome_unknown() {
+        let dir =
+            std::env::temp_dir().join(format!("ftlnav-console-commit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .unwrap();
+        let sock_path = dir.join("admin.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        // Simulate a daemon that receives the commit frame and immediately dies (EOF without reply).
+        let server = tokio::spawn(async move {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            let _ = peer.read_to_end(&mut req).await;
+            drop(peer);
+        });
+
+        let spec = format!(
+            "hub-crash,hub,00000000-0000-4000-8000-000000000042,{}",
+            dir.display()
+        );
+        let inst = parse_declared(&spec).unwrap();
+        let err = call_v2(
+            &inst,
+            "req-crash-1",
+            "operations.commit",
+            json!({"plan_id": "pln_test", "idempotency_key": "idem-1", "confirm": true}),
+            Duration::from_secs(2),
+        )
+        .await
+        .err()
+        .expect("commit error on peer crash");
+        assert_eq!(err.code, "outcome_unknown");
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

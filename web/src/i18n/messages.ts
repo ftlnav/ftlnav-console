@@ -193,6 +193,158 @@ const en = {
   importPrefs: 'Import Preferences JSON',
   prefsSaved: 'Preferences saved.',
   skinRejected: 'Skin rejected and reverted to safe default.',
+  // Operation states & recovery
+  opStatePlanned: 'Planned',
+  opStateRunning: 'Running',
+  opStateSucceeded: 'Succeeded',
+  opStateFailed: 'Failed',
+  opStateConflict: 'Conflict',
+  opStatePending: 'Pending',
+  opStateOutcomeUnknown: 'Outcome Unknown',
+  opStateConsumed: 'Consumed',
+  opStateRejected: 'Rejected',
+  operationIdLabel: 'Operation ID',
+  outcomeUnknownBanner: 'Commit outcome is unknown (service disconnected, restarted, or timed out after commit was sent). Do NOT submit a duplicate plan — read back operation journal and live state first.',
+  readBackState: 'Read Back Live State',
+  readingBackState: 'Reading back state…',
+  readBackFound: 'Recovered recorded operation state from instance journal.',
+  readBackNotFound: 'No matching operation record returned yet (instance may still be restarting). Live view refreshed; check Operations before retrying.',
+  deliverySubUrlLabel: 'Subscription URL (One-Time)',
+  localQrAlt: 'Local QR code',
+  // Common labels & table headers
+  apiLabel: 'API',
+  healthLabel: 'Health',
+  rssLabel: 'RSS',
+  pidLabel: 'PID',
+  endpointsLabelShort: 'Endpoints',
+  pairsLabel: 'Pairs',
+  grantsLabel: 'Grants',
+  pairsGrantsLabel: 'Pairs / Grants',
+  certificatesLabel: 'Certificates',
+  noCertificatesObserved: 'No certificates observed',
+  readyCountUnit: 'ready',
+  grantCountUnit: 'Grant(s)',
+  certAlertPrefix: 'Certificate',
+  colName: 'Name',
+  colStatus: 'Status',
+  colDevices: 'Devices',
+  colPhase: 'Phase',
+  colScopeBindings: 'Scope / Bindings',
+  colPairLocalId: 'Pair / Local ID',
+  colRevisions: 'Revisions',
+  colGrant: 'Grant',
+  colInvitationId: 'Invitation ID',
+  colExpires: 'Expires',
+  colGrantId: 'Grant ID',
+  colQuota: 'Quota',
+  colAuthority: 'Authority',
+  colSet: 'Set',
+  colBytes: 'Bytes',
+  colLabelId: 'Label / ID',
+  colProtocol: 'Protocol',
+  colAddress: 'Address',
+  colBindTarget: 'Bind / Target',
+  colCorePid: 'Core PID',
+  colHealth: 'Health',
+  colEngine: 'Engine',
+  colPinnedVersion: 'Pinned Version',
+  colCached: 'Cached',
+  colTime: 'Time',
+  colSource: 'Source',
+  colActor: 'Actor',
+  colAction: 'Action',
+  colOutcome: 'Outcome',
+  colIdError: 'ID / Error',
+  // Status words
+  statusCurrent: 'Current',
+  statusPending: 'Pending',
+  statusCancelled: 'Cancelled',
+  statusNotYetValid: 'Not yet valid',
+  statusMissing: 'Missing',
+  authorityLocal: 'Local',
+  authorityRemote: 'Remote',
+  sourceConsole: 'Console',
+  noneValue: 'None',
+  // Federation extras
+  fedLocalView: 'Local View',
+  grantSummaryQuota: 'Quota',
+  grantSummaryEndpoints: 'ep',
+  selectPairForGrantHint: 'Select a pair row above to issue or renew its endpoint Grant.',
+  pairLabel: 'Pair',
+  // Devices & Subscriptions extras
+  userSelectHint: 'select existing or leave blank to create',
+  newUserOption: '+ New user',
+  newUserNameLabel: 'New user name',
+  newDeviceOption: '+ New device',
+  newDeviceNameLabel: 'New device name',
+  daysLabel: 'Days',
+  noAuthorizedEndpoints: 'No authorized ready endpoints observed yet.',
+  subscriptionsHeading: 'Subscriptions',
+  scopeEpUnit: 'ep',
+  scopeBindUnit: 'bind',
+  exportYamlBtn: 'YAML',
+  // Routing extras
+  currentPolicyLabel: 'Current',
+  activeIdLabel: 'Active ID',
+  sourceLabel: 'Source',
+  stagedLabel: 'Staged',
+  previousRollbackLabel: 'Previous (Rollback)',
+  searchBtn: 'Search',
+  totalMatchedLabel: 'Total matched',
+  setLabel: 'Set',
+  nextPageBtn: 'Next Page',
+  verifiedRulesDirLabel: 'Verified rules directory (absolute path)',
+  operatorManifestLabel: 'Operator manifest JSON (absolute path)',
+  stagedCandidateIdLabel: 'Staged candidate ID',
+  // Endpoints extras
+  digestLabel: 'Digest',
+  fieldLabel: 'Label',
+  fieldBind: 'Bind (host:port)',
+  fieldAdvertiseHost: 'Advertise Host',
+  fieldAdvertisePort: 'Advertise Port',
+  // Operations extras
+  daemonOnlineLabel: 'Daemon Online',
+  ownedUserUnitLabel: 'Owned User Unit',
+  unitInstalledLabel: 'Unit Installed',
+  activeStateLabel: 'Active State',
+  managedRenewableLabel: 'Managed Renewable',
+  nextRenewalLabel: 'Next Renewal',
+  beaconModeLabel: 'Mode',
+  beaconStatusLabel: 'Status',
+  beaconSniLabel: 'SNI',
+  beaconPortLabel: 'Port',
+  cliInitDesc: 'first-time instance initialization & key generation',
+  cliCertDesc: 'private key or DNS/Cloudflare token import',
+  cliRestoreDesc: 'controlled configuration rebuild',
+  cliUpdateDesc: 'verified candidate install & binary rollback',
+  // Settings extras
+  skinMetaShell: 'Shell',
+  skinMetaNav: 'Nav',
+  skinMetaLayout: 'Layout',
+  previewingSkinPrefix: 'Previewing declarative skin',
+  densityComfortable: 'Comfortable',
+  densityCompact: 'Compact',
+  densityDense: 'Dense',
+  overviewWidgetsLegend: 'Overview Widgets',
+  localeSystemOption: 'Follow System',
+  consoleVersionLabel: 'Console Version',
+  actorLabel: 'Actor',
+  writeAuthorizedLabel: 'Write Authorized',
+  sessionRemainingLabel: 'Session Remaining',
+  registeredInstancesHeading: 'Registered Instances',
+  menuLabel: 'Menu',
+  navPrimaryAria: 'Primary navigation',
+  navCommandDeckAria: 'Command Deck navigation',
+  navMinimalAria: 'Minimal navigation',
+  // Overview widget titles
+  widgetInstanceHealth: 'Instance Health',
+  widgetFederationSummary: 'Federation & Grants',
+  widgetEndpointStatus: 'Endpoints',
+  widgetCertificateExpiry: 'TLS Certificates',
+  widgetRoutingPolicy: 'Routing & Rules',
+  widgetRecentEvents: 'Recent Audit Events',
+  widgetActionAlerts: 'Attention Alerts',
+  widgetResourceTelemetry: 'Resource Telemetry',
 } as const
 
 const zhCN: Record<keyof typeof en, string> = {
@@ -381,8 +533,242 @@ const zhCN: Record<keyof typeof en, string> = {
   importPrefs: '导入偏好设置 JSON',
   prefsSaved: '偏好设置已保存。',
   skinRejected: '皮肤包未通过安全校验，已回落至安全默认皮肤。',
+  // Operation states & recovery
+  opStatePlanned: '已计划',
+  opStateRunning: '执行中',
+  opStateSucceeded: '成功',
+  opStateFailed: '失败',
+  opStateConflict: '冲突',
+  opStatePending: '待处理',
+  opStateOutcomeUnknown: '结果未知',
+  opStateConsumed: '已提取',
+  opStateRejected: '已拒绝',
+  operationIdLabel: '操作 ID',
+  outcomeUnknownBanner: '提交结果未知（提交发出后服务断开、重启或超时）。请勿重复新建计划，请先读回操作日志与实例实时状态。',
+  readBackState: '读回实时状态',
+  readingBackState: '正在读回状态…',
+  readBackFound: '已从实例操作日志读回最新状态。',
+  readBackNotFound: '暂未读回匹配的操作记录（实例可能仍在重启中）。已刷新实时视图，请先前往“运维”页核实后再决定是否重试。',
+  deliverySubUrlLabel: '一次性订阅链接',
+  localQrAlt: '本地二维码',
+  // Common labels & table headers
+  apiLabel: '接口',
+  healthLabel: '健康状态',
+  rssLabel: '内存占用',
+  pidLabel: '进程号',
+  endpointsLabelShort: '端点',
+  pairsLabel: '联邦配对',
+  grantsLabel: '授权列表 (Grant)',
+  pairsGrantsLabel: '配对 / 授权',
+  certificatesLabel: '证书',
+  noCertificatesObserved: '暂未观测到证书',
+  readyCountUnit: '就绪',
+  grantCountUnit: '项授权',
+  certAlertPrefix: '证书',
+  colName: '名称',
+  colStatus: '状态',
+  colDevices: '设备数',
+  colPhase: '阶段',
+  colScopeBindings: '范围 / 绑定',
+  colPairLocalId: '配对 / 本地 ID',
+  colRevisions: '修订进度',
+  colGrant: '授权 (Grant)',
+  colInvitationId: '邀请 ID',
+  colExpires: '过期时间',
+  colGrantId: '授权 ID',
+  colQuota: '配额',
+  colAuthority: '权威来源',
+  colSet: '规则集',
+  colBytes: '字节数',
+  colLabelId: '标签 / ID',
+  colProtocol: '协议',
+  colAddress: '对外地址',
+  colBindTarget: '监听 / 目标',
+  colCorePid: '核心 PID',
+  colHealth: '健康',
+  colEngine: '核心引擎',
+  colPinnedVersion: '固定版本',
+  colCached: '已缓存',
+  colTime: '时间',
+  colSource: '来源',
+  colActor: '操作者',
+  colAction: '动作',
+  colOutcome: '结果',
+  colIdError: 'ID / 错误码',
+  // Status words
+  statusCurrent: '有效',
+  statusPending: '待确认',
+  statusCancelled: '已取消',
+  statusNotYetValid: '尚未生效',
+  statusMissing: '缺失',
+  authorityLocal: '本机权威',
+  authorityRemote: '远端观测',
+  sourceConsole: '控制台',
+  noneValue: '无',
+  // Federation extras
+  fedLocalView: '本机视图',
+  grantSummaryQuota: '配额',
+  grantSummaryEndpoints: '端点',
+  selectPairForGrantHint: '请在上方配对列表中选择一条记录，为其签发或续期端点 Grant。',
+  pairLabel: '配对',
+  // Devices & Subscriptions extras
+  userSelectHint: '选择已有用户或留空以新建',
+  newUserOption: '+ 新建用户',
+  newUserNameLabel: '新用户名称',
+  newDeviceOption: '+ 新建设备',
+  newDeviceNameLabel: '新设备名称',
+  daysLabel: '有效天数',
+  noAuthorizedEndpoints: '当前暂未观测到已授权且就绪的端点。',
+  subscriptionsHeading: '订阅列表',
+  scopeEpUnit: '端点',
+  scopeBindUnit: '绑定',
+  exportYamlBtn: '导出 YAML',
+  // Routing extras
+  currentPolicyLabel: '当前默认策略',
+  activeIdLabel: '当前活动 ID',
+  sourceLabel: '来源',
+  stagedLabel: '暂存候选',
+  previousRollbackLabel: '上一版本（可回退）',
+  searchBtn: '搜索',
+  totalMatchedLabel: '匹配总数',
+  setLabel: '规则集',
+  nextPageBtn: '下一页',
+  verifiedRulesDirLabel: '已验证规则目录（绝对路径）',
+  operatorManifestLabel: '运维清单 JSON（绝对路径）',
+  stagedCandidateIdLabel: '暂存候选 ID',
+  // Endpoints extras
+  digestLabel: '配置摘要',
+  fieldLabel: '端点标签',
+  fieldBind: '监听地址 (host:port)',
+  fieldAdvertiseHost: '对外通告主机',
+  fieldAdvertisePort: '对外通告端口',
+  // Operations extras
+  daemonOnlineLabel: '守护进程在线',
+  ownedUserUnitLabel: '归属用户级 Unit',
+  unitInstalledLabel: 'Unit 已安装',
+  activeStateLabel: '运行状态',
+  managedRenewableLabel: '支持受管续期',
+  nextRenewalLabel: '下次计划续期',
+  beaconModeLabel: '运行模式',
+  beaconStatusLabel: '状态',
+  beaconSniLabel: 'SNI 域名',
+  beaconPortLabel: '端口',
+  cliInitDesc: '首次实例初始化与密钥生成',
+  cliCertDesc: '私钥或 DNS / Cloudflare 令牌导入',
+  cliRestoreDesc: '受控配置恢复重建',
+  cliUpdateDesc: '已验证候选安装与二进制回退',
+  // Settings extras
+  skinMetaShell: '外壳',
+  skinMetaNav: '导航',
+  skinMetaLayout: '概览布局',
+  previewingSkinPrefix: '正在预览声明式皮肤',
+  densityComfortable: '舒适',
+  densityCompact: '紧凑',
+  densityDense: '高密',
+  overviewWidgetsLegend: '概览组件显隐',
+  localeSystemOption: '跟随系统',
+  consoleVersionLabel: '控制台版本',
+  actorLabel: '当前操作者',
+  writeAuthorizedLabel: '允许写入',
+  sessionRemainingLabel: '会话剩余时间',
+  registeredInstancesHeading: '已注册本机实例',
+  menuLabel: '菜单',
+  navPrimaryAria: '主导航',
+  navCommandDeckAria: '指挥台导航',
+  navMinimalAria: '极简导航',
+  // Overview widget titles
+  widgetInstanceHealth: '实例健康与状态',
+  widgetFederationSummary: '联邦关系与授权',
+  widgetEndpointStatus: '端点目录状态',
+  widgetCertificateExpiry: 'TLS 证书有效期',
+  widgetRoutingPolicy: '默认路由与规则库',
+  widgetRecentEvents: '最近脱敏审计',
+  widgetActionAlerts: '需处理告警',
+  widgetResourceTelemetry: '内存与资源占用',
 }
 
 export type ConsoleMessages = Readonly<Record<keyof typeof en, string>>
 
 export const consoleMessages = localeBundle('ftlnav.console', en, { 'zh-CN': zhCN })
+
+export function translateStatus(raw: string, t: ConsoleMessages): string {
+  switch (raw) {
+    case 'ready':
+      return t.ready
+    case 'degraded':
+      return t.degraded
+    case 'active':
+      return t.active
+    case 'suspended':
+      return t.suspended
+    case 'revoked':
+      return t.revoked
+    case 'deleted':
+      return t.deleted
+    case 'enabled':
+      return t.enabled
+    case 'disabled':
+      return t.disabled
+    case 'expired':
+      return t.expired
+    case 'current':
+      return t.statusCurrent
+    case 'not_yet_valid':
+      return t.statusNotYetValid
+    case 'missing':
+      return t.statusMissing
+    case 'pending':
+      return t.statusPending
+    case 'cancelled':
+      return t.statusCancelled
+    case 'planned':
+      return t.opStatePlanned
+    case 'running':
+      return t.opStateRunning
+    case 'succeeded':
+      return t.opStateSucceeded
+    case 'failed':
+      return t.opStateFailed
+    case 'conflict':
+      return t.opStateConflict
+    case 'outcome_unknown':
+      return t.opStateOutcomeUnknown
+    case 'consumed':
+      return t.opStateConsumed
+    case 'rejected':
+      return t.opStateRejected
+    case 'local':
+      return t.authorityLocal
+    case 'remote':
+      return t.authorityRemote
+    case 'unavailable':
+      return t.unavailable
+    case 'unknown':
+      return t.unknown
+    default:
+      return raw
+  }
+}
+
+export function translateWidgetId(id: string, t: ConsoleMessages): string {
+  switch (id) {
+    case 'instance-health':
+      return t.widgetInstanceHealth
+    case 'federation-summary':
+      return t.widgetFederationSummary
+    case 'endpoint-status':
+      return t.widgetEndpointStatus
+    case 'certificate-expiry':
+      return t.widgetCertificateExpiry
+    case 'routing-policy':
+      return t.widgetRoutingPolicy
+    case 'recent-events':
+      return t.widgetRecentEvents
+    case 'action-alerts':
+      return t.widgetActionAlerts
+    case 'resource-telemetry':
+      return t.widgetResourceTelemetry
+    default:
+      return id
+  }
+}

@@ -235,7 +235,7 @@ export function ShellLayout({
               <span>{t.brand}</span>
               <span className="pill subtle">{deploymentLabel}</span>
             </div>
-            <nav className="primary-tabs" aria-label="Primary navigation">
+            <nav className="primary-tabs" aria-label={t.navPrimaryAria}>
               {navItems.map(item => (
                 <button
                   key={item.id}
@@ -261,7 +261,7 @@ export function ShellLayout({
 
       {skin.shell === 'sidebar' && (
         <div className="command-deck-layout" data-testid="shell-command-deck">
-          <aside className={`deck-sidebar ${drawerOpen ? 'open' : ''}`} aria-label="Command Deck navigation">
+          <aside className={`deck-sidebar ${drawerOpen ? 'open' : ''}`} aria-label={t.navCommandDeckAria}>
             <div className="deck-brand">
               <Layers size={18} aria-hidden="true" />
               <div>
@@ -308,7 +308,7 @@ export function ShellLayout({
               <button
                 type="button"
                 className="icon-btn mobile-only"
-                aria-label="Menu"
+                aria-label={t.menuLabel}
                 onClick={() => setDrawerOpen(true)}
               >
                 <Menu size={18} />
@@ -340,7 +340,7 @@ export function ShellLayout({
             {controls}
           </header>
           <div className="minimal-body">
-            <nav className="minimal-nav" aria-label="Minimal navigation">
+            <nav className="minimal-nav" aria-label={t.navMinimalAria}>
               {navItems.map(item => (
                 <button
                   key={item.id}

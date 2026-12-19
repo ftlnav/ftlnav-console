@@ -108,7 +108,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
         <article className="panel">
           <h2>{t.defaultPolicyCard}</h2>
           <p>
-            Current: <code>{String(routing?.default_policy ?? '—')}</code>
+            {t.currentPolicyLabel}: <code>{String(routing?.default_policy ?? '—')}</code>
           </p>
           {writable && (
             <form
@@ -151,11 +151,11 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
         <article className="panel">
           <h2>{t.ruleCatalogTitle}</h2>
           <dl className="kv-list">
-            <div><dt>Active ID</dt><dd><code>{String(activeRelease?.id ?? '—')}</code></dd></div>
-            <div><dt>Source</dt><dd><code>{String(activeRelease?.source ?? '—')}</code></dd></div>
-            <div><dt>Version</dt><dd><code>{String(activeRelease?.version ?? '—')}</code></dd></div>
-            <div><dt>Staged</dt><dd><code>{String((catalog?.staged as Record<string, unknown> | undefined)?.id ?? 'none')}</code></dd></div>
-            <div><dt>Previous (Rollback)</dt><dd><code>{String((catalog?.previous as Record<string, unknown> | undefined)?.id ?? 'none')}</code></dd></div>
+            <div><dt>{t.activeIdLabel}</dt><dd><code>{String(activeRelease?.id ?? '—')}</code></dd></div>
+            <div><dt>{t.sourceLabel}</dt><dd><code>{String(activeRelease?.source ?? '—')}</code></dd></div>
+            <div><dt>{t.version}</dt><dd><code>{String(activeRelease?.version ?? '—')}</code></dd></div>
+            <div><dt>{t.stagedLabel}</dt><dd><code>{String((catalog?.staged as Record<string, unknown> | undefined)?.id ?? t.noneValue)}</code></dd></div>
+            <div><dt>{t.previousRollbackLabel}</dt><dd><code>{String((catalog?.previous as Record<string, unknown> | undefined)?.id ?? t.noneValue)}</code></dd></div>
           </dl>
           {writable && (
             <div className="inline-actions">
@@ -196,8 +196,8 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
               <table>
                 <thead>
                   <tr>
-                    <th>Set</th>
-                    <th>Bytes</th>
+                    <th>{t.colSet}</th>
+                    <th>{t.colBytes}</th>
                     <th>SHA-256</th>
                   </tr>
                 </thead>
@@ -242,13 +242,13 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
               data-testid="rule-search-input"
             />
             <button type="submit" className="btn primary" data-testid="rule-search-btn">
-              <Search size={14} /> Search
+              <Search size={14} /> {t.searchBtn}
             </button>
           </form>
           {searchResult && (
             <div className="result-box" data-testid="rule-search-results">
               <p className="muted-text">
-                Total matched: <strong>{String(searchResult.total)}</strong> · Set:{' '}
+                {t.totalMatchedLabel}: <strong>{String(searchResult.total)}</strong> · {t.setLabel}:{' '}
                 <code>{String(searchResult.set)}</code>
               </p>
               <ul className="plain-list mono-list">
@@ -267,7 +267,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
                   className="btn small"
                   onClick={() => void runSearch(searchResult.next_offset as number)}
                 >
-                  Next Page
+                  {t.nextPageBtn}
                 </button>
               )}
             </div>
@@ -330,11 +330,11 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
               }}
             >
               <label>
-                <span>Verified rules directory (absolute path)</span>
+                <span>{t.verifiedRulesDirLabel}</span>
                 <input type="text" value={stageDir} onChange={e => setStageDir(e.target.value)} />
               </label>
               <label>
-                <span>Operator manifest JSON (absolute path)</span>
+                <span>{t.operatorManifestLabel}</span>
                 <input type="text" value={stageManifest} onChange={e => setStageManifest(e.target.value)} />
               </label>
               <button type="submit" className="btn" disabled={!stageDir.trim() || !stageManifest.trim()}>
@@ -356,7 +356,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
               }}
             >
               <label>
-                <span>Staged candidate ID</span>
+                <span>{t.stagedCandidateIdLabel}</span>
                 <input type="text" value={activateId} onChange={e => setActivateId(e.target.value)} />
               </label>
               <button type="submit" className="btn primary" disabled={!activateId.trim()}>
