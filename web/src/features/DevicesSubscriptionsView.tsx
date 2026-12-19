@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { KeyRound, Link2, Pause, Play, Plus, RefreshCw, ShieldOff, Trash2, UserPlus } from 'lucide-react'
 import { api, ApiError, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
@@ -169,9 +169,9 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
             <table>
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Status</th>
-                  <th>Devices</th>
+                  <th>{t.colName}</th>
+                  <th>{t.colStatus}</th>
+                  <th>{t.colDevices}</th>
                   <th>{t.actions}</th>
                 </tr>
               </thead>
@@ -318,7 +318,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                 <tr>
                   <th>{t.deviceLabel}</th>
                   <th>{t.userLabel}</th>
-                  <th>Status</th>
+                  <th>{t.colStatus}</th>
                   <th>{t.actions}</th>
                 </tr>
               </thead>
@@ -425,9 +425,9 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
             }}
           >
             <label>
-              <span>{t.userLabel} (select existing or leave blank to create)</span>
+              <span>{t.userLabel} ({t.userSelectHint})</span>
               <select value={wizUserId} onChange={e => setWizUserId(e.target.value)} data-testid="wiz-user-select">
-                <option value="">+ New user</option>
+                <option value="">{t.newUserOption}</option>
                 {users.map(u => (
                   <option key={String(u.id)} value={String(u.id)}>
                     {String(u.name)}
@@ -437,7 +437,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
             </label>
             {!wizUserId && (
               <label>
-                <span>New user name</span>
+                <span>{t.newUserNameLabel}</span>
                 <input
                   type="text"
                   value={wizUserName}
@@ -450,7 +450,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
             <label>
               <span>{t.deviceLabel}</span>
               <select value={wizDevId} onChange={e => setWizDevId(e.target.value)} data-testid="wiz-device-select">
-                <option value="">+ New device</option>
+                <option value="">{t.newDeviceOption}</option>
                 {devices
                   .filter(d => !wizUserId || String(d.user_id) === wizUserId)
                   .map(d => (
@@ -462,7 +462,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
             </label>
             {!wizDevId && (
               <label>
-                <span>New device name</span>
+                <span>{t.newDeviceNameLabel}</span>
                 <input
                   type="text"
                   value={wizDevName}
@@ -496,7 +496,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
 
             {wizExpiryMode === 'days' && (
               <label>
-                <span>Days</span>
+                <span>{t.daysLabel}</span>
                 <input
                   type="number"
                   min={1}
@@ -511,7 +511,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
               <legend>{t.endpointsLabel}</legend>
               <div className="checkbox-chips">
                 {endpoints.length === 0 ? (
-                  <span className="muted-text">No authorized ready endpoints observed yet.</span>
+                  <span className="muted-text">{t.noAuthorizedEndpoints}</span>
                 ) : (
                   endpoints.map(ep => {
                     const key = `${String(ep.pair_id)}/${String(ep.id)}`
@@ -523,7 +523,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                           onChange={() => toggleScope(key, wizSelectedEndpoints, setWizSelectedEndpoints)}
                         />
                         <span>
-                          {String(ep.label)} ({String(ep.protocol)}) · {String(ep.host)}:{String(ep.port)} [{String(ep.health)}]
+                          {String(ep.label)} ({String(ep.protocol)}) · {String(ep.host)}:{String(ep.port)} [{translateStatus(String(ep.health ?? 'unknown'), t)}]
                         </span>
                       </label>
                     )
@@ -559,17 +559,17 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
       {/* Subscriptions inventory table */}
       <article className="panel">
         <h2>
-          Subscriptions ({subs.length})
+          {t.subscriptionsHeading} ({subs.length})
         </h2>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
                 <th>ID / {t.deviceLabel}</th>
-                <th>Phase</th>
+                <th>{t.colPhase}</th>
                 <th>{t.policyLabel}</th>
                 <th>{t.expiryLabel}</th>
-                <th>Scope / Bindings</th>
+                <th>{t.colScopeBindings}</th>
                 <th>{t.actions}</th>
               </tr>
             </thead>
@@ -596,7 +596,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                       </td>
                       <td>
                         <span className={`pill ${phase === 'active' ? 'good' : phase === 'suspended' ? 'warn' : 'danger'}`}>
-                          {phase}
+                          {translateStatus(phase, t)}
                         </span>
                         {Boolean(s.expired) && <span className="pill danger">{t.expired}</span>}
                       </td>
@@ -605,7 +605,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                       </td>
                       <td>{expiryDisplay}</td>
                       <td>
-                        {Array.isArray(s.scope) ? s.scope.length : 0} ep · {String(s.binding_count ?? 0)} bind
+                        {Array.isArray(s.scope) ? s.scope.length : 0} {t.scopeEpUnit} · {String(s.binding_count ?? 0)} {t.scopeBindUnit}
                       </td>
                       <td className="row-actions">
                         {writable && (
@@ -688,7 +688,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                                 setExportUrl('')
                               }}
                             >
-                              <RefreshCw size={12} /> YAML
+                              <RefreshCw size={12} /> {t.exportYamlBtn}
                             </button>
                             {phase !== 'revoked' && phase !== 'deleted' && (
                               <button

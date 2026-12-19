@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Link, Plus, ShieldOff, XCircle } from 'lucide-react'
 import { api, ApiError, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
@@ -98,18 +98,18 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
       {/* Three-object Federation Pairs table */}
       <article className="panel">
         <h2>
-          Pairs ({pairs.length}) · {instance.product.toUpperCase()} Local View
+          {t.pairsLabel} ({pairs.length}) · {instance.product.toUpperCase()} {t.fedLocalView}
         </h2>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Pair / Local ID</th>
+                <th>{t.colPairLocalId}</th>
                 <th>{isHub ? 'Outpost' : 'Hub'}</th>
-                <th>Status</th>
+                <th>{t.colStatus}</th>
                 <th>{t.comparisonCode}</th>
-                <th>Revisions</th>
-                <th>Grant</th>
+                <th>{t.colRevisions}</th>
+                <th>{t.colGrant}</th>
                 <th>{t.actions}</th>
               </tr>
             </thead>
@@ -139,10 +139,10 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
                       </td>
                       <td>
                         <span className={`pill ${status === 'active' ? 'good' : status === 'pending' ? 'warn' : 'danger'}`}>
-                          {status}
+                          {translateStatus(status, t)}
                         </span>
                         {status === 'revoked' && !p.revocation_confirmed && (
-                          <span className="pill warn">pending</span>
+                          <span className="pill warn">{t.statusPending}</span>
                         )}
                       </td>
                       <td>
@@ -155,8 +155,8 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
                       <td>
                         {grant ? (
                           <span>
-                            {grant.enabled ? t.enabled : t.disabled} · quota {String(grant.max_authorizations)} ·{' '}
-                            {Array.isArray(grant.allowed_endpoint_ids) ? grant.allowed_endpoint_ids.length : 0} ep
+                            {grant.enabled ? t.enabled : t.disabled} · {t.grantSummaryQuota} {String(grant.max_authorizations)} ·{' '}
+                            {Array.isArray(grant.allowed_endpoint_ids) ? grant.allowed_endpoint_ids.length : 0} {t.grantSummaryEndpoints}
                           </span>
                         ) : (
                           '—'
@@ -235,9 +235,9 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
             <table>
               <thead>
                 <tr>
-                  <th>Invitation ID</th>
-                  <th>Expires</th>
-                  <th>Status</th>
+                  <th>{t.colInvitationId}</th>
+                  <th>{t.colExpires}</th>
+                  <th>{t.colStatus}</th>
                   <th>{t.actions}</th>
                 </tr>
               </thead>
@@ -248,7 +248,7 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
                     <tr key={id}>
                       <td><code>{id}</code></td>
                       <td>{String(inv.expires_at ?? '—')}</td>
-                      <td>{inv.cancelled ? 'cancelled' : inv.expired ? t.expired : 'pending'}</td>
+                      <td>{inv.cancelled ? t.statusCancelled : inv.expired ? t.expired : t.statusPending}</td>
                       <td>
                         {writable && !inv.cancelled && !inv.expired && (
                           <button
@@ -350,7 +350,7 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
           <article className="panel">
             <h2>{t.upsertGrant}</h2>
             {!grantPairId ? (
-              <p className="muted-text">Select a pair row above to issue or renew its endpoint Grant.</p>
+              <p className="muted-text">{t.selectPairForGrantHint}</p>
             ) : (
               <form
                 className="stack-form"
@@ -372,7 +372,7 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
                 }}
               >
                 <p>
-                  Pair: <code>{grantPairId}</code>
+                  {t.pairLabel}: <code>{grantPairId}</code>
                 </p>
                 <div className="checkbox-chips">
                   {localEndpoints.map(ep => {
@@ -431,16 +431,16 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
 
       {/* Independent Grants Inventory */}
       <article className="panel">
-        <h2>Grants ({grants.length})</h2>
+        <h2>{t.grantsLabel} ({grants.length})</h2>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Grant ID</th>
-                <th>Revision</th>
-                <th>Quota</th>
-                <th>Expires</th>
-                <th>Authority</th>
+                <th>{t.colGrantId}</th>
+                <th>{t.revision}</th>
+                <th>{t.colQuota}</th>
+                <th>{t.colExpires}</th>
+                <th>{t.colAuthority}</th>
               </tr>
             </thead>
             <tbody>
@@ -457,7 +457,7 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
                     <td>{String(g.revision ?? 0)}</td>
                     <td>{String(g.max_authorizations)}</td>
                     <td>{String(g.expires_at ?? '—')}</td>
-                    <td><span className="pill subtle">{String(g.authority ?? 'local')}</span></td>
+                    <td><span className="pill subtle">{translateStatus(String(g.authority ?? 'local'), t)}</span></td>
                   </tr>
                 ))
               )}

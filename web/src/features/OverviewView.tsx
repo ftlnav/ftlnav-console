@@ -9,7 +9,7 @@ import type { AppearancePreset } from '@dashboard-collections/framework/theme'
 import type { Locale } from '@dashboard-collections/framework/i18n'
 import { AlertTriangle, CheckCircle2, RotateCcw, Sliders } from 'lucide-react'
 import type { InstanceSummary, SkinManifest } from '../api/client.ts'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, translateWidgetId, type ConsoleMessages } from '../i18n/messages.ts'
 import { stateBadgeLabel } from '../components/ShellLayout.tsx'
 
 interface Props {
@@ -36,20 +36,9 @@ function buildOverviewDocument(
   instance: InstanceSummary | undefined,
   widgetOrder: string[],
   hiddenWidgets: string[],
-  locale: Locale,
+  t: ConsoleMessages,
 ): DashboardDocument {
-  const isZh = locale === 'zh-CN'
   const visible = widgetOrder.filter(id => !hiddenWidgets.includes(id))
-  const titles: Record<string, string> = {
-    'instance-health': isZh ? '实例健康与状态' : 'Instance Health',
-    'federation-summary': isZh ? '联邦关系与授权' : 'Federation & Grants',
-    'endpoint-status': isZh ? '端点目录状态' : 'Endpoints',
-    'certificate-expiry': isZh ? 'TLS 证书有效期' : 'TLS Certificates',
-    'routing-policy': isZh ? '默认路由与规则库' : 'Routing & Rules',
-    'recent-events': isZh ? '最近脱敏审计' : 'Recent Audit Events',
-    'action-alerts': isZh ? '需处理告警' : 'Attention Alerts',
-    'resource-telemetry': isZh ? '内存与资源占用' : 'Resource Telemetry',
-  }
 
   const widgets = visible.map(id => {
     const type =
@@ -61,7 +50,7 @@ function buildOverviewDocument(
     return {
       id,
       type,
-      title: titles[id] ?? id,
+      title: translateWidgetId(id, t),
       sourceRef: id,
       settings: {},
     }
@@ -149,7 +138,7 @@ export function OverviewView({
     }
     for (const cert of certificates) {
       if (cert.status !== 'current') {
-        list.push(`Certificate (${String(cert.role)}): ${String(cert.status)}`)
+        list.push(`${t.certAlertPrefix} (${String(cert.role)}): ${translateStatus(String(cert.status ?? 'unknown'), t)}`)
       }
     }
     for (const pair of pairs) {
@@ -165,8 +154,8 @@ export function OverviewView({
   }, [instance, health, certificates, pairs, locale, t])
 
   const doc = useMemo(
-    () => buildOverviewDocument(instance, widgetOrder, hiddenWidgets, locale),
-    [instance, widgetOrder, hiddenWidgets, locale],
+    () => buildOverviewDocument(instance, widgetOrder, hiddenWidgets, t),
+    [instance, widgetOrder, hiddenWidgets, t],
   )
 
   const observations: Observations = useMemo(() => {
@@ -195,8 +184,8 @@ export function OverviewView({
         model: {
           kind: 'metric',
           value: pairs.length,
-          unit: locale === 'zh-CN' ? '配对' : 'pairs',
-          label: `${pairs.filter(p => p.grant != null).length} Grant(s)`,
+          unit: t.pairsLabel,
+          label: `${pairs.filter(p => p.grant != null).length} ${t.grantCountUnit}`,
         },
       },
       'endpoint-status': {
@@ -206,8 +195,8 @@ export function OverviewView({
         model: {
           kind: 'metric',
           value: endpoints.length,
-          unit: locale === 'zh-CN' ? '端点' : 'endpoints',
-          label: `${endpoints.filter(e => e.health === 'ready').length} ready`,
+          unit: t.endpointsLabelShort,
+          label: `${endpoints.filter(e => e.health === 'ready').length} ${t.readyCountUnit}`,
         },
       },
       'resource-telemetry': {
@@ -229,7 +218,7 @@ export function OverviewView({
           kind: 'status',
           items:
             certificates.length === 0
-              ? [{ id: 'none', label: 'No certificates observed', status: 'unknown' }]
+              ? [{ id: 'none', label: t.noCertificatesObserved, status: 'unknown' }]
               : certificates.map((c, idx) => ({
                   id: `cert-${idx}`,
                   label: String(c.role ?? 'tls'),
@@ -295,7 +284,7 @@ export function OverviewView({
                 ]
               : auditItems.slice(0, 5).map((ev, idx) => ({
                   id: `ev-${idx}`,
-                  title: `${String(ev.action)} · ${String(ev.outcome)}`,
+                  title: `${String(ev.action)} · ${translateStatus(String(ev.outcome ?? ''), t)}`,
                   at: String(ev.timestamp ?? ts),
                   status: ev.outcome === 'succeeded' || ev.outcome === 'consumed' ? 'healthy' : 'degraded',
                   detail: String(ev.actor_id ?? ''),
@@ -372,7 +361,7 @@ export function OverviewView({
           </span>
         )}
         <span>
-          API: <strong>{instance?.api_version ? `v${instance.api_version}` : '—'}</strong>
+          {t.apiLabel}: <strong>{instance?.api_version ? `v${instance.api_version}` : '—'}</strong>
         </span>
         <span>
           {t.version}: <strong>{instance?.product_version ?? '—'}</strong>
@@ -420,12 +409,12 @@ export function OverviewView({
           <article className="panel">
             <h3>{locale === 'zh-CN' ? '核心遥测' : 'Core Telemetry'}</h3>
             <dl className="kv-list">
-              <div><dt>Health</dt><dd>{health}</dd></div>
-              <div><dt>RSS</dt><dd>{rssMb}</dd></div>
-              <div><dt>PID</dt><dd>{String(resources.pid ?? '—')}</dd></div>
-              <div><dt>Endpoints</dt><dd>{endpoints.length}</dd></div>
+              <div><dt>{t.healthLabel}</dt><dd>{translateStatus(health, t)}</dd></div>
+              <div><dt>{t.rssLabel}</dt><dd>{rssMb}</dd></div>
+              <div><dt>{t.pidLabel}</dt><dd>{String(resources.pid ?? '—')}</dd></div>
+              <div><dt>{t.endpointsLabelShort}</dt><dd>{endpoints.length}</dd></div>
               <div>
-                <dt>Pairs / Grants</dt>
+                <dt>{t.pairsGrantsLabel}</dt>
                 <dd>
                   {pairs.length} / {pairs.filter(p => p.grant != null).length}
                 </dd>
@@ -440,7 +429,7 @@ export function OverviewView({
               <ul className="plain-list">
                 {certificates.map((c, i) => (
                   <li key={i}>
-                    <strong>{String(c.role)}</strong>: {String(c.status)} · {String(c.expires_at ?? '—')}
+                    <strong>{String(c.role)}</strong>: {translateStatus(String(c.status ?? 'unknown'), t)} · {String(c.expires_at ?? '—')}
                   </li>
                 ))}
               </ul>
@@ -455,7 +444,7 @@ export function OverviewView({
                 {endpoints.map((ep, i) => (
                   <li key={i}>
                     <strong>{String(ep.label)}</strong> ({String(ep.protocol)}) · {String(ep.host)}:
-                    {String(ep.port)} · {String(ep.health)}
+                    {String(ep.port)} · {translateStatus(String(ep.health ?? 'unknown'), t)}
                   </li>
                 ))}
               </ul>
@@ -469,13 +458,13 @@ export function OverviewView({
           <div className="panel">
             <dl className="kv-list">
               <div><dt>{t.role}</dt><dd>{instance?.product ?? '—'}</dd></div>
-              <div><dt>Health</dt><dd>{health}</dd></div>
-              <div><dt>RSS / PID</dt><dd>{rssMb} / {String(resources.pid ?? '—')}</dd></div>
-              <div><dt>Pairs</dt><dd>{pairs.length}</dd></div>
-              <div><dt>Endpoints</dt><dd>{endpoints.length}</dd></div>
+              <div><dt>{t.healthLabel}</dt><dd>{translateStatus(health, t)}</dd></div>
+              <div><dt>{t.rssLabel} / {t.pidLabel}</dt><dd>{rssMb} / {String(resources.pid ?? '—')}</dd></div>
+              <div><dt>{t.pairsLabel}</dt><dd>{pairs.length}</dd></div>
+              <div><dt>{t.endpointsLabelShort}</dt><dd>{endpoints.length}</dd></div>
               <div>
-                <dt>Certificates</dt>
-                <dd>{certificates.map(c => `${String(c.role)}:${String(c.status)}`).join(', ') || '—'}</dd>
+                <dt>{t.certificatesLabel}</dt>
+                <dd>{certificates.map(c => `${String(c.role)}:${translateStatus(String(c.status ?? 'unknown'), t)}`).join(', ') || '—'}</dd>
               </div>
             </dl>
           </div>

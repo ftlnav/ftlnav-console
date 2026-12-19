@@ -11,7 +11,8 @@ import {
   type SessionInfo,
   type SkinManifest,
 } from '../api/client.ts'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateWidgetId, type ConsoleMessages } from '../i18n/messages.ts'
+import { stateBadgeLabel } from '../components/ShellLayout.tsx'
 import { BUILTIN_SKINS } from '../skins/registry.ts'
 
 const ThemeStudio = lazy(() =>
@@ -114,7 +115,7 @@ export function SettingsView({
         })
       } else {
         onPreviewSkin(res.skin)
-        setFeedback({ kind: 'good', text: `Previewing declarative skin '${res.skin.id}'.` })
+        setFeedback({ kind: 'good', text: `${t.previewingSkinPrefix}: ${res.skin.id}` })
       }
     } catch (err) {
       onPreviewSkin(null)
@@ -236,7 +237,7 @@ export function SettingsView({
                 >
                   <h3>{locale === 'zh-CN' ? skin.localizedName['zh-CN'] : skin.localizedName.en}</h3>
                   <p className="muted-text">
-                    shell: <code>{skin.shell}</code> · nav: <code>{skin.navStyle}</code> · layout:{' '}
+                    {t.skinMetaShell}: <code>{skin.shell}</code> · {t.skinMetaNav}: <code>{skin.navStyle}</code> · {t.skinMetaLayout}:{' '}
                     <code>{skin.overviewLayout}</code>
                   </p>
                   <div className="inline-actions">
@@ -353,9 +354,9 @@ export function SettingsView({
                 })
               }
             >
-              <option value="comfortable">Comfortable</option>
-              <option value="compact">Compact</option>
-              <option value="dense">Dense</option>
+              <option value="comfortable">{t.densityComfortable}</option>
+              <option value="compact">{t.densityCompact}</option>
+              <option value="dense">{t.densityDense}</option>
             </select>
           </label>
           <label className="confirm-check">
@@ -367,7 +368,7 @@ export function SettingsView({
             <span>{t.reducedMotionLabel}</span>
           </label>
           <fieldset>
-            <legend>Overview Widgets</legend>
+            <legend>{t.overviewWidgetsLegend}</legend>
             <div className="checkbox-chips">
               {ALL_WIDGETS.map(id => {
                 const visible = !preferences.hidden_widgets.includes(id)
@@ -383,7 +384,7 @@ export function SettingsView({
                         void save({ ...preferences, hidden_widgets: hidden })
                       }}
                     />
-                    <span>{id}</span>
+                    <span>{translateWidgetId(id, t)}</span>
                   </label>
                 )
               })}
@@ -409,7 +410,7 @@ export function SettingsView({
             >
               <option value="zh-CN">{localeDetails['zh-CN'].name}</option>
               <option value="en">{localeDetails.en.name}</option>
-              <option value="system">System</option>
+              <option value="system">{t.localeSystemOption}</option>
             </select>
           </label>
           <label>
@@ -461,16 +462,16 @@ export function SettingsView({
         <div className="panel stack-form">
           <h2>{t.settingsSessionSection}</h2>
           <dl className="kv-list">
-            <div><dt>Console Version</dt><dd><code>{session.console_version}</code></dd></div>
-            <div><dt>Actor</dt><dd><code>{session.actor_id}</code> ({session.role})</dd></div>
-            <div><dt>Write Authorized</dt><dd>{session.can_write ? t.yes : t.no}</dd></div>
-            <div><dt>Session Remaining</dt><dd>{session.expires_in_secs}s</dd></div>
+            <div><dt>{t.consoleVersionLabel}</dt><dd><code>{session.console_version}</code></dd></div>
+            <div><dt>{t.actorLabel}</dt><dd><code>{session.actor_id}</code> ({session.role})</dd></div>
+            <div><dt>{t.writeAuthorizedLabel}</dt><dd>{session.can_write ? t.yes : t.no}</dd></div>
+            <div><dt>{t.sessionRemainingLabel}</dt><dd>{session.expires_in_secs}s</dd></div>
           </dl>
-          <h3>Registered Instances ({instances.length})</h3>
+          <h3>{t.registeredInstancesHeading} ({instances.length})</h3>
           <ul className="plain-list mono-list">
             {instances.map(inst => (
               <li key={inst.alias}>
-                <code>{inst.alias}</code> · {inst.product} · <code>{inst.instance_id}</code> · {inst.state}
+                <code>{inst.alias}</code> · {inst.product} · <code>{inst.instance_id}</code> · {stateBadgeLabel(inst.state, t)}
               </li>
             ))}
           </ul>

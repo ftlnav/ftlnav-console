@@ -500,6 +500,10 @@ export function App() {
           void loadRegistry()
           setRefreshTick(v => v + 1)
         }}
+        onRefreshState={() => {
+          void loadRegistry()
+          setRefreshTick(v => v + 1)
+        }}
       />
     </ShellLayout>
   )

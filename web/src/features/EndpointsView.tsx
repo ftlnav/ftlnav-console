@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Cpu, Pencil, RotateCcw } from 'lucide-react'
 import { api, ApiError, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
@@ -73,19 +73,19 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan }: Pr
 
       <article className="panel">
         <h2>
-          Endpoints ({endpoints.length})
-          {configDigest && <small className="mono-sub">digest: {configDigest.slice(0, 16)}</small>}
+          {t.endpointsLabelShort} ({endpoints.length})
+          {configDigest && <small className="mono-sub">{t.digestLabel}: {configDigest.slice(0, 16)}</small>}
         </h2>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Label / ID</th>
-                <th>Protocol</th>
-                <th>Address</th>
-                {isOutpost && <th>Bind / Target</th>}
-                {isOutpost && <th>Core PID</th>}
-                <th>Health</th>
+                <th>{t.colLabelId}</th>
+                <th>{t.colProtocol}</th>
+                <th>{t.colAddress}</th>
+                {isOutpost && <th>{t.colBindTarget}</th>}
+                {isOutpost && <th>{t.colCorePid}</th>}
+                <th>{t.colHealth}</th>
                 {writable && <th>{t.actions}</th>}
               </tr>
             </thead>
@@ -120,7 +120,7 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan }: Pr
                       {isOutpost && <td><code>{ep.pid ? String(ep.pid) : '—'}</code></td>}
                       <td>
                         <span className={`pill ${ep.health === 'ready' ? 'good' : 'warn'}`}>
-                          {String(ep.health)}
+                          {translateStatus(String(ep.health ?? 'unknown'), t)}
                         </span>
                       </td>
                       {writable && (
@@ -174,19 +174,19 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan }: Pr
               {t.editEndpoint}: <code>{editingId}</code>
             </h3>
             <label>
-              <span>Label</span>
+              <span>{t.fieldLabel}</span>
               <input type="text" value={editLabel} onChange={e => setEditLabel(e.target.value)} />
             </label>
             <label>
-              <span>Bind (host:port)</span>
+              <span>{t.fieldBind}</span>
               <input type="text" value={editBind} onChange={e => setEditBind(e.target.value)} />
             </label>
             <label>
-              <span>Advertise Host</span>
+              <span>{t.fieldAdvertiseHost}</span>
               <input type="text" value={editHost} onChange={e => setEditHost(e.target.value)} />
             </label>
             <label>
-              <span>Advertise Port</span>
+              <span>{t.fieldAdvertisePort}</span>
               <input type="number" min={1} max={65535} value={editPort} onChange={e => setEditPort(e.target.value)} />
             </label>
             <div className="span-full inline-actions">
@@ -208,9 +208,9 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan }: Pr
             <table>
               <thead>
                 <tr>
-                  <th>Engine</th>
-                  <th>Pinned Version</th>
-                  <th>Cached</th>
+                  <th>{t.colEngine}</th>
+                  <th>{t.colPinnedVersion}</th>
+                  <th>{t.colCached}</th>
                   {writable && <th>{t.actions}</th>}
                 </tr>
               </thead>
