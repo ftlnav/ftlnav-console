@@ -1,0 +1,470 @@
+import { useEffect, useState } from 'react'
+import { Check, Link, Plus, ShieldOff, XCircle } from 'lucide-react'
+import { api, ApiError, type InstanceSummary } from '../api/client.ts'
+import type { PendingOperationRequest } from '../components/OperationModal.tsx'
+import type { ConsoleMessages } from '../i18n/messages.ts'
+
+interface Props {
+  instance: InstanceSummary
+  canWrite: boolean
+  refreshTick: number
+  t: ConsoleMessages
+  onPlan: (req: PendingOperationRequest) => void
+}
+
+export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: Props) {
+  const [pairs, setPairs] = useState<Record<string, unknown>[]>([])
+  const [invitations, setInvitations] = useState<Record<string, unknown>[]>([])
+  const [grants, setGrants] = useState<Record<string, unknown>[]>([])
+  const [localEndpoints, setLocalEndpoints] = useState<Record<string, unknown>[]>([])
+  const [revision, setRevision] = useState('')
+  const [error, setError] = useState('')
+
+  // Outpost Join form
+  const [joinOrigin, setJoinOrigin] = useState('')
+  const [joinHubId, setJoinHubId] = useState('')
+  const [joinToken, setJoinToken] = useState('')
+  const [joinCaFile, setJoinCaFile] = useState('')
+
+  // Outpost Grant form
+  const [grantPairId, setGrantPairId] = useState('')
+  const [grantEndpoints, setGrantEndpoints] = useState<string[]>([])
+  const [grantQuota, setGrantQuota] = useState(32)
+  const [grantTtl, setGrantTtl] = useState(604800)
+
+  const writable = canWrite && instance.write_supported
+  const isHub = instance.product === 'hub'
+
+  useEffect(() => {
+    if (instance.state !== 'online') return
+    let cancelled = false
+    setError('')
+    void Promise.all([
+      api.getFederationPairs(instance.alias),
+      api.getFederationGrants(instance.alias),
+      api.getEndpoints(instance.alias),
+    ])
+      .then(([p, g, e]) => {
+        if (cancelled) return
+        setPairs(p.data.items ?? [])
+        setInvitations(p.data.invitations ?? [])
+        setGrants(g.data.items ?? [])
+        setLocalEndpoints(e.data.items ?? [])
+        setRevision(p.revision)
+      })
+      .catch(err => {
+        if (!cancelled) setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [instance.alias, instance.state, refreshTick])
+
+  return (
+    <section className="page-section" aria-labelledby="fed-heading">
+      <header className="workspace-header">
+        <div>
+          <h1 id="fed-heading">{t.federationTitle}</h1>
+          <p className="subheading">{t.federationSubtitle}</p>
+        </div>
+        <div className="actions">
+          {isHub && writable && (
+            <button
+              type="button"
+              className="btn primary"
+              data-testid="issue-invite-btn"
+              onClick={() =>
+                onPlan({
+                  alias: instance.alias,
+                  action: 'federation.invite',
+                  ifRevision: revision || undefined,
+                  payload: {},
+                  title: t.issueInvite,
+                })
+              }
+            >
+              <Plus size={14} /> {t.issueInvite}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {error && (
+        <div className="alert-box danger" role="alert">
+          {error}
+        </div>
+      )}
+
+      {/* Three-object Federation Pairs table */}
+      <article className="panel">
+        <h2>
+          Pairs ({pairs.length}) · {instance.product.toUpperCase()} Local View
+        </h2>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Pair / Local ID</th>
+                <th>{isHub ? 'Outpost' : 'Hub'}</th>
+                <th>Status</th>
+                <th>{t.comparisonCode}</th>
+                <th>Revisions</th>
+                <th>Grant</th>
+                <th>{t.actions}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pairs.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="muted-text">
+                    —
+                  </td>
+                </tr>
+              ) : (
+                pairs.map((p, idx) => {
+                  const id = String(isHub ? p.pair_id : p.local_id)
+                  const status = String(p.status ?? 'unknown')
+                  const grant = p.grant as Record<string, unknown> | null | undefined
+                  return (
+                    <tr key={id || idx}>
+                      <td>
+                        <code>{id.slice(0, 12)}</code>
+                        {!isHub && Boolean(p.pair_id) && (
+                          <small className="mono-sub">pair: {String(p.pair_id).slice(0, 8)}</small>
+                        )}
+                      </td>
+                      <td>
+                        <code>{String(isHub ? p.outpost_id : p.hub_id).slice(0, 12)}</code>
+                        {Boolean(p.origin) && <small className="mono-sub">{String(p.origin)}</small>}
+                      </td>
+                      <td>
+                        <span className={`pill ${status === 'active' ? 'good' : status === 'pending' ? 'warn' : 'danger'}`}>
+                          {status}
+                        </span>
+                        {status === 'revoked' && !p.revocation_confirmed && (
+                          <span className="pill warn">pending</span>
+                        )}
+                      </td>
+                      <td>
+                        <code>{String(p.comparison_code ?? '—')}</code>
+                      </td>
+                      <td>
+                        {isHub ? `des:${String(p.desired_revision ?? 0)} / ` : ''}ack:
+                        {String(p.acknowledged_revision ?? 0)}
+                      </td>
+                      <td>
+                        {grant ? (
+                          <span>
+                            {grant.enabled ? t.enabled : t.disabled} · quota {String(grant.max_authorizations)} ·{' '}
+                            {Array.isArray(grant.allowed_endpoint_ids) ? grant.allowed_endpoint_ids.length : 0} ep
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="row-actions">
+                        {writable && isHub && status === 'pending' && (
+                          <button
+                            type="button"
+                            className="btn small primary"
+                            onClick={() => {
+                              const code = window.prompt(
+                                `${t.comparisonCode}:`,
+                                String(p.comparison_code ?? ''),
+                              )
+                              if (code && code.trim()) {
+                                onPlan({
+                                  alias: instance.alias,
+                                  action: 'federation.approve',
+                                  resourceId: id,
+                                  ifRevision: revision || undefined,
+                                  payload: { code: code.trim() },
+                                  title: `${t.approvePair} ${id.slice(0, 8)}`,
+                                })
+                              }
+                            }}
+                          >
+                            <Check size={13} /> {t.approvePair}
+                          </button>
+                        )}
+                        {writable && !isHub && !p.local_revoke && (
+                          <button
+                            type="button"
+                            className="btn small primary"
+                            onClick={() => {
+                              setGrantPairId(id)
+                              setGrantEndpoints(localEndpoints.map(e => String(e.id)))
+                            }}
+                          >
+                            {t.upsertGrant}
+                          </button>
+                        )}
+                        {writable && status !== 'revoked' && (
+                          <button
+                            type="button"
+                            className="btn small danger"
+                            onClick={() =>
+                              onPlan({
+                                alias: instance.alias,
+                                action: 'federation.revoke_pair',
+                                resourceId: id,
+                                ifRevision: revision || undefined,
+                                payload: isHub ? { immediate: false } : {},
+                                title: `${t.revokePair} ${id.slice(0, 8)}`,
+                              })
+                            }
+                          >
+                            <ShieldOff size={13} /> {t.revokePair}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      {/* Hub Pending Invitations */}
+      {isHub && invitations.length > 0 && (
+        <article className="panel">
+          <h2>{t.pendingInvitations}</h2>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Invitation ID</th>
+                  <th>Expires</th>
+                  <th>Status</th>
+                  <th>{t.actions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invitations.map(inv => {
+                  const id = String(inv.invitation_id)
+                  return (
+                    <tr key={id}>
+                      <td><code>{id}</code></td>
+                      <td>{String(inv.expires_at ?? '—')}</td>
+                      <td>{inv.cancelled ? 'cancelled' : inv.expired ? t.expired : 'pending'}</td>
+                      <td>
+                        {writable && !inv.cancelled && !inv.expired && (
+                          <button
+                            type="button"
+                            className="btn small danger"
+                            onClick={() =>
+                              onPlan({
+                                alias: instance.alias,
+                                action: 'federation.invite_cancel',
+                                resourceId: id,
+                                ifRevision: revision || undefined,
+                                payload: {},
+                                title: t.cancelInvite,
+                              })
+                            }
+                          >
+                            <XCircle size={13} /> {t.cancelInvite}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      )}
+
+      {/* Outpost Join Hub + Grant Upsert forms */}
+      {!isHub && writable && (
+        <div className="two-col-grid">
+          <article className="panel">
+            <h2>{t.joinHub}</h2>
+            <form
+              className="stack-form"
+              onSubmit={e => {
+                e.preventDefault()
+                if (!joinOrigin.trim() || !joinHubId.trim() || !joinToken.trim()) return
+                onPlan({
+                  alias: instance.alias,
+                  action: 'federation.join',
+                  ifRevision: revision || undefined,
+                  payload: {
+                    origin: joinOrigin.trim(),
+                    hub_id: joinHubId.trim(),
+                    invitation: joinToken.trim(),
+                    ...(joinCaFile.trim() ? { ca_file: joinCaFile.trim() } : {}),
+                  },
+                  title: t.joinHub,
+                })
+                setJoinToken('')
+              }}
+            >
+              <label>
+                <span>{t.hubOrigin}</span>
+                <input
+                  type="text"
+                  placeholder="https://hub.example.test:8443"
+                  value={joinOrigin}
+                  onChange={e => setJoinOrigin(e.target.value)}
+                  data-testid="join-origin"
+                />
+              </label>
+              <label>
+                <span>{t.hubId}</span>
+                <input
+                  type="text"
+                  placeholder="00000000-0000-4000-8000-000000000001"
+                  value={joinHubId}
+                  onChange={e => setJoinHubId(e.target.value)}
+                  data-testid="join-hub-id"
+                />
+              </label>
+              <label>
+                <span>{t.inviteToken}</span>
+                <input
+                  type="password"
+                  value={joinToken}
+                  onChange={e => setJoinToken(e.target.value)}
+                  data-testid="join-token"
+                />
+              </label>
+              <label>
+                <span>{t.caFile}</span>
+                <input
+                  type="text"
+                  placeholder="/path/to/ca.pem"
+                  value={joinCaFile}
+                  onChange={e => setJoinCaFile(e.target.value)}
+                />
+              </label>
+              <button type="submit" className="btn primary" data-testid="join-submit-btn">
+                <Link size={14} /> {t.planAction}: {t.joinHub}
+              </button>
+            </form>
+          </article>
+
+          <article className="panel">
+            <h2>{t.upsertGrant}</h2>
+            {!grantPairId ? (
+              <p className="muted-text">Select a pair row above to issue or renew its endpoint Grant.</p>
+            ) : (
+              <form
+                className="stack-form"
+                onSubmit={e => {
+                  e.preventDefault()
+                  onPlan({
+                    alias: instance.alias,
+                    action: 'federation.grant_upsert',
+                    resourceId: grantPairId,
+                    ifRevision: revision || undefined,
+                    payload: {
+                      endpoints: grantEndpoints,
+                      quota: grantQuota,
+                      ttl_secs: grantTtl,
+                    },
+                    title: `${t.upsertGrant} (${grantPairId.slice(0, 8)})`,
+                  })
+                  setGrantPairId('')
+                }}
+              >
+                <p>
+                  Pair: <code>{grantPairId}</code>
+                </p>
+                <div className="checkbox-chips">
+                  {localEndpoints.map(ep => {
+                    const eid = String(ep.id)
+                    return (
+                      <label key={eid} className="chip-check">
+                        <input
+                          type="checkbox"
+                          checked={grantEndpoints.includes(eid)}
+                          onChange={() =>
+                            setGrantEndpoints(prev =>
+                              prev.includes(eid) ? prev.filter(x => x !== eid) : [...prev, eid],
+                            )
+                          }
+                        />
+                        <span>
+                          {String(ep.label)} ({String(ep.protocol)})
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+                <label>
+                  <span>{t.grantQuota}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1024}
+                    value={grantQuota}
+                    onChange={e => setGrantQuota(Number(e.target.value))}
+                  />
+                </label>
+                <label>
+                  <span>{t.grantTtl}</span>
+                  <input
+                    type="number"
+                    min={60}
+                    max={31536000}
+                    value={grantTtl}
+                    onChange={e => setGrantTtl(Number(e.target.value))}
+                  />
+                </label>
+                <div className="inline-actions">
+                  <button type="submit" className="btn primary" disabled={grantEndpoints.length === 0}>
+                    {t.planAction}
+                  </button>
+                  <button type="button" className="btn" onClick={() => setGrantPairId('')}>
+                    {t.cancel}
+                  </button>
+                </div>
+              </form>
+            )}
+          </article>
+        </div>
+      )}
+
+      {/* Independent Grants Inventory */}
+      <article className="panel">
+        <h2>Grants ({grants.length})</h2>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Grant ID</th>
+                <th>Revision</th>
+                <th>Quota</th>
+                <th>Expires</th>
+                <th>Authority</th>
+              </tr>
+            </thead>
+            <tbody>
+              {grants.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="muted-text">
+                    —
+                  </td>
+                </tr>
+              ) : (
+                grants.map(g => (
+                  <tr key={String(g.grant_id)}>
+                    <td><code>{String(g.grant_id).slice(0, 12)}</code></td>
+                    <td>{String(g.revision ?? 0)}</td>
+                    <td>{String(g.max_authorizations)}</td>
+                    <td>{String(g.expires_at ?? '—')}</td>
+                    <td><span className="pill subtle">{String(g.authority ?? 'local')}</span></td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  )
+}

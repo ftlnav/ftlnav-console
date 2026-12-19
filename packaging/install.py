@@ -101,7 +101,15 @@ def checked_archive(path, expected_sha, expected_bytes, version):
             parts = Path(name).parts
             if (name in seen or not parts or parts[0] != stem
                     or any(part in ("", ".", "..") for part in parts)
-                    or (len(parts) > 2 and not (len(parts) == 3 and parts[1] == "third-party-licenses") and name not in (f"{stem}/assets/app.js", f"{stem}/assets/index.css")) or member.issym() or member.islnk()
+                    or (
+                        len(parts) > 2
+                        and not (len(parts) == 3 and parts[1] == "third-party-licenses")
+                        and not (
+                            len(parts) == 3
+                            and parts[1] == "assets"
+                            and re.fullmatch(r"[A-Za-z0-9._-]+\.(js|css|svg|png|woff2)", parts[2])
+                        )
+                    ) or member.issym() or member.islnk()
                     or not (member.isfile() or member.isdir())
                     or member.mode & 0o7022 or member.size > MAX_MEMBER):
                 fail("unsafe archive member")

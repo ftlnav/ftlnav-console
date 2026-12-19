@@ -12,7 +12,7 @@ output_directory=$1
 if [[ $output_directory != /* ]]; then output_directory="$PWD/$output_directory"; fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 node_cache=${FTLNAV_NODE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ftlnav/node}
-export PATH="$node_cache/v24.13.0-linux-x64/bin:$PATH"
+export PATH="$node_cache/pnpm-11.25.0/node_modules/.bin:$node_cache/v24.13.0-linux-x64/bin:$PATH"
 test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64
 test "$(rustc "+$toolchain" -vV | sed -n 's/^host: //p')" = "$target"
 if [[ -n $(git status --porcelain=v1 --untracked-files=all) ]]; then
@@ -24,8 +24,7 @@ SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 export SOURCE_DATE_EPOCH LC_ALL=C
 bash packaging/build-web.sh
 test -s web/dist/index.html
-test -s web/dist/assets/app.js
-test -s web/dist/assets/index.css
+test -s web/dist/.vite/manifest.json
 
 build_jobs=${FTLNAV_BUILD_JOBS:-2}
 target_directory=${CARGO_TARGET_DIR:-target}
@@ -43,7 +42,11 @@ install -m 0755 -- packaging/install.py "$stage/$bundle/install.py"
 install -m 0644 -- docs/install.md "$stage/$bundle/INSTALL.md"
 install -m 0644 -- docs/install.zh-CN.md "$stage/$bundle/INSTALL.zh-CN.md"
 install -m 0644 -- web/dist/index.html "$stage/$bundle/"
-install -m 0644 -- web/dist/assets/app.js web/dist/assets/index.css "$stage/$bundle/assets/"
+for asset in web/dist/assets/*; do
+    if [[ -f "$asset" ]]; then
+        install -m 0644 -- "$asset" "$stage/$bundle/assets/"
+    fi
+done
 install -d -m 0755 -- "$stage/$bundle/third-party-licenses"
 {
     printf 'source_commit=%s\n' "$source_commit"
@@ -53,9 +56,12 @@ install -d -m 0755 -- "$stage/$bundle/third-party-licenses"
     printf 'ci_run=%s\n' "${GITHUB_RUN_ID:-local}"
     printf 'ci_attempt=%s\n' "${GITHUB_RUN_ATTEMPT:-local}"
     printf 'cargo_lock_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)"
-    printf 'npm_lock_sha256=%s\n' "$(sha256sum web/package-lock.json | cut -d' ' -f1)"
+    printf 'pnpm_lock_sha256=%s\n' "$(sha256sum web/pnpm-lock.yaml | cut -d' ' -f1)"
+    printf 'framework_source=https://github.com/JerrySkywalker/dashboard-collections.git\n'
+    printf 'framework_commit=3a81996acb240772b775528179a31cd6ccbfe30c\n'
+    printf 'framework_tarball_sha256=%s\n' "$(sha256sum web/.framework-cache/dashboard-collections-framework-0.3.0-rc.2.tgz | cut -d' ' -f1)"
     printf 'node_version=%s\n' "$(node --version)"
-    printf 'npm_version=%s\n' "$(npm --version)"
+    printf 'pnpm_version=%s\n' "$(pnpm --version)"
     printf 'rustc=%s\n' "$(rustc "+$toolchain" --version)"
     printf 'cargo=%s\n' "$(cargo "+$toolchain" --version)"
 } > "$stage/$bundle/BUILD-INFO.txt"
