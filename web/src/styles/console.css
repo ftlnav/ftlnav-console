@@ -1291,20 +1291,20 @@
   }
   /* Classic top-nav: prevent clipping 8-item nav & logout wrap on 1280px–1520px viewports */
   @media (min-width: 841px) and (max-width: 1560px) {
-    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar {
+    .dc-app-shell[data-shell='top-nav'] .dc-shell-topbar {
       flex-wrap: wrap;
       row-gap: 6px;
       padding: 6px 14px;
     }
-    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar-left {
+    .dc-app-shell[data-shell='top-nav'] .dc-shell-topbar-left {
       flex: 0 1 auto;
     }
-    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar-actions {
+    .dc-app-shell[data-shell='top-nav'] .dc-shell-topbar-actions {
       flex: 0 0 auto;
       flex-wrap: nowrap;
       gap: 6px;
     }
-    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar-nav {
+    .dc-app-shell[data-shell='top-nav'] .dc-shell-topbar-nav {
       order: 3;
       flex: 1 0 100%;
       border-top: 1px solid var(--dc-border);

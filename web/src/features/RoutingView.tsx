@@ -336,7 +336,14 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
                         #{idx + 1} · {String(m.set ?? 'rule-set')} ({m.enabled ? t.enabled : t.disabled})
                       </span>
                       <code>
-                        {String(m.entry ?? '—')} · {String(m.coverage ?? 'full')}
+                        {typeof m.entry === 'string'
+                          ? m.entry
+                          : m.entry && typeof m.entry === 'object'
+                            ? Object.entries(m.entry as Record<string, unknown>)
+                                .map(([k, v]) => `${k}: ${String(v)}`)
+                                .join(', ')
+                            : '—'}{' '}
+                        · {String(m.coverage ?? 'full')}
                       </code>
                     </div>
                   ))}
