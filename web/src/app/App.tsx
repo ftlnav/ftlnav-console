@@ -244,7 +244,7 @@ export function App() {
       if (activeInstance.product === 'outpost' || deploymentMode === 'combined') {
         list.push({ id: 'endpoints', label: t.navEndpoints, group: 'outpost' })
       }
-      list.push({ id: 'operations', label: t.navOperations, group: 'core' })
+      list.push({ id: 'operations', label: t.navOperations, group: 'system' })
     }
     list.push({ id: 'settings', label: t.navSettings, group: 'system' })
     return list

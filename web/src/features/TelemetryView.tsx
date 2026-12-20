@@ -651,7 +651,7 @@ export function TelemetryView({
         <EventTimeline
           title={t.hudEventsTitle}
           events={timelineEvents}
-          emptyTitle={t.telemetryNoData}
+          emptyTitle={t.statusEmpty}
           filterPlaceholder={t.filterEventsPlaceholder}
           detailsLabel={t.detailsLabel}
           statusFilterLabels={{

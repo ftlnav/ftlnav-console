@@ -316,12 +316,34 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
               <div className="explain-chain">
                 <div className="explain-step">
                   <strong>{t.explainMatchChain}</strong>
-                  <span className="pill good">{String(explainResult.decision ?? explainResult.action ?? explainResult.match_target ?? '—')}</span>
+                  <span className="pill good">
+                    {String(explainResult.decision ?? explainResult.action ?? explainResult.match_target ?? '—')}
+                  </span>
                 </div>
+                <div className="explain-step">
+                  <span>
+                    {String(explainResult.target ?? explainTarget)} ({String(explainResult.kind ?? 'domain')}) ·{' '}
+                    {String(explainResult.policy ?? '—')}
+                  </span>
+                  <code>
+                    {String(explainResult.source ?? 'rules')} · {String(explainResult.version ?? '—')}
+                  </code>
+                </div>
+                {Array.isArray(explainResult.matches) &&
+                  (explainResult.matches as Array<Record<string, unknown>>).map((m, idx) => (
+                    <div key={`m-${idx}`} className="explain-step">
+                      <span>
+                        #{idx + 1} · {String(m.set ?? 'rule-set')} ({m.enabled ? t.enabled : t.disabled})
+                      </span>
+                      <code>
+                        {String(m.entry ?? '—')} · {String(m.coverage ?? 'full')}
+                      </code>
+                    </div>
+                  ))}
                 {Array.isArray(explainResult.steps ?? explainResult.matched_rules ?? explainResult.trace) &&
                   ((explainResult.steps ?? explainResult.matched_rules ?? explainResult.trace) as Array<Record<string, unknown>>).map(
                     (step, idx) => (
-                      <div key={idx} className="explain-step">
+                      <div key={`s-${idx}`} className="explain-step">
                         <span>
                           #{idx + 1} · {String(step.rule ?? step.set ?? step.source ?? 'rule')}
                         </span>
@@ -329,10 +351,13 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
                       </div>
                     ),
                   )}
-                {explainResult.matched_rule !== undefined && (
+                {(explainResult.rule !== undefined || explainResult.matched_rule !== undefined) && (
                   <div className="explain-step">
-                    <span>{t.sourceLabel}: {String(explainResult.source ?? explainResult.rule_set ?? 'policy')}</span>
-                    <code>{String(explainResult.matched_rule)}</code>
+                    <span>
+                      {t.sourceLabel}: {String(explainResult.source ?? explainResult.rule_set ?? 'policy')} ·{' '}
+                      {String(explainResult.coverage ?? 'full')}
+                    </span>
+                    <code>{String(explainResult.rule ?? explainResult.matched_rule)}</code>
                   </div>
                 )}
               </div>
