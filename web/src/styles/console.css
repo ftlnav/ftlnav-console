@@ -30,18 +30,20 @@
     white-space: nowrap;
   }
 
-  .console-app, .login-screen {
+  .dc-app-shell, .console-app, .console-skin-body, .login-screen {
     --canvas: var(--dc-canvas);
+    --surface: var(--dc-surface, var(--dc-panel));
     --panel: var(--dc-panel);
     --raised: var(--dc-elevated);
     --border: var(--dc-border);
+    --border-strong: var(--dc-border-strong, var(--dc-border));
     --text: var(--dc-text);
     --muted: var(--dc-muted);
     --accent: var(--dc-accent);
     --accent-ink: var(--dc-accent-ink);
     --good: var(--dc-success);
     --warn: var(--dc-warning);
-    --danger: var(--dc-danger, #ef5350);
+    --danger: var(--dc-danger, var(--dc-critical, #ef5350));
     min-height: 100dvh;
     background: var(--canvas);
     color: var(--text);
@@ -1004,5 +1006,282 @@
     .hud-three-col {
       grid-template-columns: 1fr;
     }
+  }
+
+  /* ============================================================================
+   * 008C Compact Baseline, Surface Contract & Four Structurally Distinct Skins
+   * ============================================================================ */
+  .console-skin-body {
+    min-height: auto;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .panel {
+    background: var(--dc-panel);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-radius, 8px);
+    padding: 14px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  }
+  .panel h2 {
+    margin: 0 0 10px;
+    font-size: 0.96rem;
+    font-weight: 650;
+    color: var(--dc-text);
+  }
+  .workspace-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--dc-border);
+  }
+  .workspace-header h1 {
+    margin: 0;
+    font-size: 1.2rem;
+    letter-spacing: -0.02em;
+  }
+  .subheading {
+    margin: 4px 0 0;
+    font-size: 0.82rem;
+    color: var(--dc-muted);
+  }
+  .table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--dc-border);
+    border-radius: 6px;
+    background: var(--dc-surface, var(--dc-panel));
+  }
+  .table-wrap table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.83rem;
+  }
+  .table-wrap th {
+    text-align: left;
+    padding: 8px 10px;
+    background: var(--dc-elevated);
+    color: var(--dc-muted);
+    font-weight: 600;
+    border-bottom: 1px solid var(--dc-border);
+    white-space: nowrap;
+  }
+  .table-wrap td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--dc-border);
+    vertical-align: middle;
+  }
+  .table-wrap tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .table-wrap tbody tr:hover {
+    background: color-mix(in srgb, var(--dc-accent) 7%, transparent);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 5px 11px;
+    border-radius: 6px;
+    border: 1px solid var(--dc-control-border, var(--dc-border));
+    background: var(--dc-elevated);
+    color: var(--dc-text);
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 500;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--dc-accent);
+    background: color-mix(in srgb, var(--dc-accent) 12%, var(--dc-elevated));
+  }
+  .btn.primary {
+    background: var(--dc-accent);
+    border-color: var(--dc-accent);
+    color: var(--dc-accent-ink);
+    font-weight: 600;
+  }
+  .btn.primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  .btn.danger {
+    border-color: color-mix(in srgb, var(--dc-critical) 60%, var(--dc-border));
+    color: var(--dc-critical);
+  }
+  .btn.small {
+    min-height: 28px;
+    padding: 3px 9px;
+    font-size: 0.78rem;
+  }
+  .search-input,
+  .inline-form input,
+  .inline-form select,
+  .grid-form input,
+  .grid-form select,
+  .grid-form textarea,
+  .compact-select select {
+    min-height: 32px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--dc-control-border, var(--dc-border));
+    background: var(--dc-elevated);
+    color: var(--dc-text);
+    font-size: 0.83rem;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    border: 1px solid var(--dc-border);
+    background: var(--dc-elevated);
+    color: var(--dc-text);
+  }
+  .pill.good { border-color: color-mix(in srgb, var(--dc-success) 55%, var(--dc-border)); color: var(--dc-success); }
+  .pill.warn { border-color: color-mix(in srgb, var(--dc-warning) 55%, var(--dc-border)); color: var(--dc-warning); }
+  .pill.danger { border-color: color-mix(in srgb, var(--dc-critical) 55%, var(--dc-border)); color: var(--dc-critical); }
+
+  /* Global Multi-Instance Strip */
+  .global-inventory-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  .instance-tile {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--dc-border);
+    background: var(--dc-panel);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, transform 140ms ease;
+  }
+  .instance-tile:hover {
+    border-color: var(--dc-accent);
+  }
+  .instance-tile.active {
+    border-color: var(--dc-accent);
+    background: color-mix(in srgb, var(--dc-accent) 10%, var(--dc-panel));
+  }
+  .instance-tile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  /* Skin 1: Classic — Balanced 2-col operational panels */
+  .skin-classic .panel {
+    border-radius: 8px;
+  }
+
+  /* Skin 2: Command Deck — High-density workbench with crisp dock separation */
+  .skin-command-deck .panel {
+    border-radius: 6px;
+    border-color: color-mix(in srgb, var(--dc-accent) 22%, var(--dc-border));
+  }
+  .skin-command-deck .deck-workbench-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(270px, 0.95fr);
+    gap: 14px;
+    align-items: start;
+  }
+  @media (max-width: 1120px) {
+    .skin-command-deck .deck-workbench-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* Skin 3: Minimal — Crisp editorial hairline structure (NEVER bare unstyled text!) */
+  .skin-minimal .panel {
+    background: var(--dc-surface, var(--dc-panel));
+    border: 0;
+    border-top: 1px solid var(--dc-border-strong, var(--dc-border));
+    border-bottom: 1px solid var(--dc-border);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 12px 4px;
+  }
+  .skin-minimal .table-wrap {
+    border-radius: 2px;
+    border-color: var(--dc-border);
+  }
+
+  /* Skin 4: Flight HUD — Original sci-fi precision FUI sectors */
+  .skin-flight-hud .panel {
+    position: relative;
+    border-radius: 2px;
+    border: 1px solid color-mix(in srgb, var(--dc-accent) 42%, var(--dc-border));
+    background:
+      linear-gradient(135deg, color-mix(in srgb, var(--dc-accent) 7%, transparent) 0%, transparent 32%),
+      var(--dc-panel);
+  }
+  .skin-flight-hud .panel::before {
+    content: '';
+    position: absolute;
+    inset: -1px auto auto -1px;
+    width: 12px;
+    height: 12px;
+    border-top: 2px solid var(--dc-accent);
+    border-left: 2px solid var(--dc-accent);
+    pointer-events: none;
+  }
+  .skin-flight-hud .panel::after {
+    content: '';
+    position: absolute;
+    inset: auto -1px -1px auto;
+    width: 12px;
+    height: 12px;
+    border-bottom: 2px solid var(--dc-accent);
+    border-right: 2px solid var(--dc-accent);
+    pointer-events: none;
+  }
+  .skin-flight-hud .workspace-header h1 {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .hud-sector-grid {
+    display: grid;
+    grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.6fr) minmax(240px, 0.9fr);
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 1180px) {
+    .hud-sector-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  .explain-chain {
+    display: grid;
+    gap: 6px;
+    margin: 10px 0;
+  }
+  .explain-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--dc-border);
+    background: var(--dc-elevated);
+    font-size: 0.82rem;
+  }
+  .delivery-drawer-body {
+    display: grid;
+    gap: 14px;
   }
 }

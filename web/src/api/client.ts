@@ -183,8 +183,43 @@ export interface TelemetryWindowTotals {
   total: number
 }
 
+export interface TelemetryOutpostRow {
+  outpost_instance_id: string
+  upload_bps: number
+  download_bps: number
+  upload_bytes_24h: number
+  download_bytes_24h: number
+  last_bucket_at?: string | null
+}
+
+export interface DeliveryCapabilities {
+  api_version: number
+  supported_modes: string[]
+  default_mode: string
+  vault_status: 'not_initialized' | 'ready' | 'unavailable'
+  vault_error?: string | null
+  supports_reveal: boolean
+  supports_import: boolean
+  supports_mode_change: boolean
+  supports_managed_export: boolean
+}
+
+export interface DeliveryRevealTicket {
+  delivery_id: string
+  subscription_id: string
+  url_generation: number
+  expires_at: string
+  one_time: boolean
+  publication_status: 'ready' | 'pending' | 'inactive'
+  published: number
+  expected: number
+  ready: boolean
+  yaml_included?: boolean
+}
+
 export interface TelemetryBreakdownRow {
   endpoint_id?: string
+  outpost_instance_id?: string
   protocol?: string
   authorization_id?: string
   user_id?: string
@@ -221,6 +256,7 @@ export interface TelemetrySnapshot {
     '30d': TelemetryWindowTotals
     '365d': TelemetryWindowTotals
   }
+  by_outpost?: TelemetryOutpostRow[]
   by_endpoint: TelemetryBreakdownRow[]
   by_protocol: TelemetryBreakdownRow[]
   by_authorization?: TelemetryBreakdownRow[]
@@ -243,11 +279,14 @@ export interface TelemetrySnapshot {
 
 export interface TelemetrySeriesPoint {
   ts: number
-  observed_at: string
+  at?: string
+  observed_at?: string
   upload_bytes: number | null
   download_bytes: number | null
   upload_bps: number | null
   download_bps: number | null
+  peak_upload_bps?: number | null
+  peak_download_bps?: number | null
   gap: boolean
   quality: string
 }
@@ -256,7 +295,16 @@ export interface TelemetrySeriesResponse {
   resolution: 'raw_5s' | 'minute' | 'hour' | 'day'
   from_ts: number
   to_ts: number
+  source_bucket_secs?: number
   bucket_secs: number
+  downsampled?: boolean
+  points_before_downsample?: number
+  points_returned?: number
+  measured_buckets?: number
+  expected_buckets?: number
+  first_point_ts?: number | null
+  last_point_ts?: number | null
+  coverage?: number
   points: TelemetrySeriesPoint[]
 }
 
@@ -475,6 +523,7 @@ export const api = {
       resolution?: 'raw_5s' | 'minute' | 'hour' | 'day'
       from_ts?: number
       to_ts?: number
+      outpost_instance_id?: string
       endpoint_id?: string
       protocol?: string
       user_id?: string
@@ -488,6 +537,7 @@ export const api = {
     if (params.resolution) qs.set('resolution', params.resolution)
     if (params.from_ts !== undefined) qs.set('from_ts', String(params.from_ts))
     if (params.to_ts !== undefined) qs.set('to_ts', String(params.to_ts))
+    if (params.outpost_instance_id) qs.set('outpost_instance_id', params.outpost_instance_id)
     if (params.endpoint_id) qs.set('endpoint_id', params.endpoint_id)
     if (params.protocol) qs.set('protocol', params.protocol)
     if (params.user_id) qs.set('user_id', params.user_id)
@@ -546,5 +596,32 @@ export const api = {
     request<{ delivery: DeliveryPayload }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/operations/${encodeURIComponent(operationId)}/delivery`,
       { method: 'POST' },
+    ),
+  revealDelivery: (
+    alias: string,
+    body: {
+      subscription_id: string
+      expected_url_generation?: number
+      include_yaml?: boolean
+      confirm: boolean
+    },
+  ) =>
+    request<DeliveryRevealTicket>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/delivery/reveal`,
+      { method: 'POST', body },
+    ),
+  exportDelivery: (
+    alias: string,
+    body: {
+      subscription_id: string
+      format: 'url' | 'yaml'
+      url?: string
+      expected_url_generation?: number
+      confirm: boolean
+    },
+  ) =>
+    request<DeliveryRevealTicket>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/delivery/export`,
+      { method: 'POST', body },
     ),
 }

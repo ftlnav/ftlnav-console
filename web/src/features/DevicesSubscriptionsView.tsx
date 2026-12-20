@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
-import { KeyRound, Link2, Pause, Play, Plus, RefreshCw, ShieldOff, Trash2, UserPlus } from 'lucide-react'
-import { api, ApiError, type InstanceSummary } from '../api/client.ts'
+import { useEffect, useRef, useState } from 'react'
+import { Download, KeyRound, Link2, Pause, Play, Plus, QrCode, RefreshCw, ShieldOff, Trash2, Upload, UserPlus } from 'lucide-react'
+import { QRDisplay, SecretReveal } from '@dashboard-collections/framework/delivery'
+import { Drawer, StatusBadge } from '@dashboard-collections/framework/overlays'
+import { api, ApiError, type DeliveryCapabilities, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
@@ -21,7 +23,41 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const [endpoints, setEndpoints] = useState<Record<string, unknown>[]>([])
   const [revision, setRevision] = useState('')
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [error, setError] = useState('')
+  const [deliveryCaps, setDeliveryCaps] = useState<DeliveryCapabilities | null>(null)
+
+  // Subscription Delivery Center Drawer (SD01-SD10): strictly ephemeral in-memory secret state
+  const [deliverSub, setDeliverSub] = useState<Record<string, unknown> | null>(null)
+  const [revealedUrl, setRevealedUrl] = useState<string | null>(null)
+  const [revealedYaml, setRevealedYaml] = useState<string | null>(null)
+  const [revealedNotice, setRevealedNotice] = useState<string>('')
+  const [revealLoading, setRevealLoading] = useState(false)
+  const [revealError, setRevealError] = useState('')
+  const [importHolderUrl, setImportHolderUrl] = useState('')
+  const revealGenRef = useRef(0)
+
+  const clearRevealedSecret = () => {
+    revealGenRef.current += 1
+    setRevealedUrl(null)
+    setRevealedYaml(null)
+    setRevealedNotice('')
+    setRevealError('')
+  }
+
+  // Clear any revealed secret immediately on instance switch or unmount
+  useEffect(() => {
+    clearRevealedSecret()
+    setDeliverSub(null)
+    setImportHolderUrl('')
+    return () => clearRevealedSecret()
+  }, [instance.instance_id])
+
+  // Debounce search input (300ms) so typing never triggers 4 API calls per keystroke (P0-04)
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebouncedSearch(search.trim()), 300)
+    return () => window.clearTimeout(id)
+  }, [search])
 
   // Form states
   const [newUserName, setNewUserName] = useState('')
@@ -55,18 +91,26 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
     let cancelled = false
     setError('')
     void Promise.all([
-      api.getUsers(instance.alias, search || undefined, controller.signal),
-      api.getDevices(instance.alias, search || undefined, controller.signal),
-      api.getSubscriptions(instance.alias, search || undefined, controller.signal),
+      api.getUsers(instance.alias, debouncedSearch || undefined, controller.signal),
+      api.getDevices(instance.alias, debouncedSearch || undefined, controller.signal),
+      api.getSubscriptions(instance.alias, debouncedSearch || undefined, controller.signal),
       api.getEndpoints(instance.alias, controller.signal),
+      api.getCapabilities(instance.alias, controller.signal).catch(() => null),
     ])
-      .then(([u, d, s, e]) => {
+      .then(([u, d, s, e, caps]) => {
         if (cancelled || controller.signal.aborted) return
         setUsers(u.data.items ?? [])
         setDevices(d.data.items ?? [])
         setSubs(s.data.items ?? [])
         setEndpoints(e.data.items ?? [])
         setRevision(s.revision || u.revision)
+        const rawCaps = (caps as unknown as Record<string, unknown> | null)
+        const dCap = (
+          (rawCaps?.capabilities as Record<string, unknown> | undefined)?.delivery ??
+          (rawCaps?.data as Record<string, unknown> | undefined)?.delivery ??
+          rawCaps?.delivery
+        ) as DeliveryCapabilities | undefined
+        setDeliveryCaps(dCap && dCap.api_version === 1 ? dCap : null)
       })
       .catch(err => {
         if (!cancelled && !controller.signal.aborted) {
@@ -77,7 +121,49 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
       cancelled = true
       controller.abort()
     }
-  }, [instance.alias, instance.state, search, refreshTick])
+  }, [instance.instance_id, instance.alias, instance.state, debouncedSearch, refreshTick])
+
+  const handleRevealSubscription = async (sub: Record<string, unknown>, includeYaml: boolean) => {
+    const subId = String(sub.id)
+    const gen = ++revealGenRef.current
+    const scopeInstanceId = instance.instance_id
+    setRevealLoading(true)
+    setRevealError('')
+    try {
+      const ticket = await api.revealDelivery(instance.alias, {
+        subscription_id: subId,
+        expected_url_generation: typeof sub.url_generation === 'number' ? sub.url_generation : undefined,
+        include_yaml: includeYaml,
+        confirm: true,
+      })
+      if (revealGenRef.current !== gen || instance.instance_id !== scopeInstanceId) return
+      const consumed = await api.consumeDelivery(instance.alias, ticket.delivery_id)
+      if (revealGenRef.current !== gen || instance.instance_id !== scopeInstanceId) return
+      const content = (consumed.delivery?.content ?? {}) as Record<string, unknown>
+      const urlVal = typeof content.url === 'string' ? content.url : null
+      const yamlVal = typeof content.yaml === 'string' ? content.yaml : null
+      setRevealedUrl(urlVal)
+      setRevealedYaml(yamlVal)
+      setRevealedNotice(consumed.delivery?.notice ?? '')
+    } catch (err) {
+      if (revealGenRef.current !== gen) return
+      setRevealError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      if (revealGenRef.current === gen) setRevealLoading(false)
+    }
+  }
+
+  const downloadStaticYaml = (subId: string, yamlText: string) => {
+    const blob = new Blob([yamlText], { type: 'application/yaml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `ftlnav-${instance.alias}-${subId.slice(0, 8)}.yaml`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
   const toggleScope = (key: string, current: string[], setter: (v: string[]) => void) => {
     setter(current.includes(key) ? current.filter(k => k !== key) : [...current, key])
@@ -113,9 +199,32 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
       <header className="workspace-header">
         <div>
           <h1 id="devices-heading">{t.devicesTitle}</h1>
-          <p className="subheading">{t.digestIrreversibleNote}</p>
+          <p className="subheading">
+            {deliveryCaps
+              ? `${t.deliveryCenterTitle} · ${deliveryCaps.default_mode} (${deliveryCaps.vault_status})`
+              : t.deliveryLegacyNotice}
+          </p>
         </div>
         <div className="actions">
+          {writable && deliveryCaps?.supports_mode_change && (
+            <button
+              type="button"
+              className="btn small"
+              data-testid="toggle-instance-delivery-mode"
+              onClick={() => {
+                const nextMode = deliveryCaps.default_mode === 'managed' ? 'digest_only' : 'managed'
+                onPlan({
+                  alias: instance.alias,
+                  action: 'subscription.delivery.mode',
+                  ifRevision: revision || undefined,
+                  payload: { scope: 'instance', mode: nextMode },
+                  title: `${t.deliverySwitchModeBtn} -> ${nextMode}`,
+                })
+              }}
+            >
+              {t.deliverySwitchModeBtn}: {deliveryCaps.default_mode === 'managed' ? 'managed -> digest_only' : 'digest_only -> managed'}
+            </button>
+          )}
           <input
             type="search"
             className="search-input"
@@ -603,6 +712,27 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                           {translateStatus(phase, t)}
                         </span>
                         {Boolean(s.expired) && <span className="pill danger">{t.expired}</span>}
+                        {typeof s.delivery_status === 'string' && (
+                          <span
+                            className={`pill ${
+                              s.delivery_status === 'managed'
+                                ? 'good'
+                                : s.delivery_status === 'unavailable' || s.delivery_status === 'revoked'
+                                  ? 'danger'
+                                  : 'warn'
+                            }`}
+                          >
+                            {s.delivery_status === 'managed'
+                              ? t.deliveryStatusManaged
+                              : s.delivery_status === 'external_holder'
+                                ? t.deliveryStatusExternalHolder
+                                : s.delivery_status === 'missing'
+                                  ? t.deliveryStatusMissing
+                                  : s.delivery_status === 'unavailable'
+                                    ? t.deliveryStatusUnavailable
+                                    : translateStatus(String(s.delivery_status), t)}
+                          </span>
+                        )}
                       </td>
                       <td>
                         <code>{String(s.policy)}</code>
@@ -610,8 +740,32 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                       <td>{expiryDisplay}</td>
                       <td>
                         {Array.isArray(s.scope) ? s.scope.length : 0} {t.scopeEpUnit} · {String(s.binding_count ?? 0)} {t.scopeBindUnit}
+                        {typeof s.published_count === 'number' && typeof s.expected_count === 'number' && (
+                          <small className="mono-sub">
+                            {s.publication_status === 'ready'
+                              ? t.pubStatusReady
+                              : s.publication_status === 'pending'
+                                ? t.pubStatusPending
+                                : t.pubStatusInactive}{' '}
+                            ({String(s.published_count)}/{String(s.expected_count)})
+                          </small>
+                        )}
                       </td>
                       <td className="row-actions">
+                        {phase === 'active' && !Boolean(s.expired) && (
+                          <button
+                            type="button"
+                            className="btn primary small"
+                            data-testid={`deliver-sub-${id}`}
+                            onClick={() => {
+                              clearRevealedSecret()
+                              setImportHolderUrl('')
+                              setDeliverSub(s)
+                            }}
+                          >
+                            <QrCode size={12} /> {t.deliverSubBtn}
+                          </button>
+                        )}
                         {writable && (
                           <>
                             <button type="button" className="btn small" onClick={() => startEditSub(s)}>
@@ -847,6 +1001,161 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
           </form>
         )}
       </article>
+
+      {/* Protected Subscription Delivery Center Drawer (SD01-SD10) */}
+      <Drawer
+        open={Boolean(deliverSub)}
+        title={
+          deliverSub
+            ? `${t.deliveryCenterTitle} · ${String(deliverSub.user_name ?? '')} / ${String(deliverSub.device_name ?? '')}`
+            : t.deliveryCenterTitle
+        }
+        onClose={() => {
+          clearRevealedSecret()
+          setDeliverSub(null)
+        }}
+        closeLabel={t.close}
+      >
+        {deliverSub && (
+          <div className="delivery-drawer-body" data-testid="delivery-center-drawer">
+            <div className="inline-actions">
+              <StatusBadge
+                status={
+                  deliverSub.delivery_status === 'managed'
+                    ? 'healthy'
+                    : deliverSub.delivery_status === 'unavailable'
+                      ? 'critical'
+                      : 'warning'
+                }
+                label={String(deliverSub.delivery_status ?? 'external_holder')}
+              />
+              <StatusBadge
+                status={deliverSub.publication_status === 'ready' ? 'healthy' : 'warning'}
+                label={`${String(deliverSub.publication_status ?? 'unknown')} (${String(deliverSub.published_count ?? 0)}/${String(deliverSub.expected_count ?? 0)})`}
+              />
+              <span className="dc-muted">
+                {instance.alias} · gen {String(deliverSub.url_generation ?? 1)} · {String(deliverSub.id).slice(0, 12)}
+              </span>
+            </div>
+
+            {!deliveryCaps && (
+              <div className="banner info" role="status">
+                {t.deliveryLegacyNotice}
+              </div>
+            )}
+
+            {revealError && (
+              <div className="alert-box danger" role="alert">
+                {revealError}
+              </div>
+            )}
+
+            {deliveryCaps && Boolean(deliverSub.can_reveal) ? (
+              <>
+                <SecretReveal
+                  label={t.deliverySubUrlLabel}
+                  value={revealedUrl}
+                  scopeKey={`${instance.instance_id}:${String(deliverSub.id)}`}
+                  autoClearSec={60}
+                  clearOnBlur={true}
+                  loading={revealLoading}
+                  onReveal={() => void handleRevealSubscription(deliverSub, deliverSub.publication_status === 'ready')}
+                  onClear={clearRevealedSecret}
+                  revealLabel={t.deliveryRevealNow}
+                  hideLabel={t.deliveryHideClear}
+                  copyLabel={t.copy}
+                  copiedLabel={t.copied}
+                  warningNotice={t.deliveryBearerWarning}
+                />
+
+                {revealedUrl && (
+                  <QRDisplay
+                    value={revealedUrl}
+                    quietZone={4}
+                    sizePx={220}
+                    label={t.localQrAlt}
+                    downloadLabel={t.deliverySavePng}
+                    downloadFilename={`ftlnav-qr-${instance.alias}-${String(deliverSub.id).slice(0, 8)}.png`}
+                    notice={t.deliveryQrNotice}
+                  />
+                )}
+
+                {revealedYaml && (
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="download-static-yaml-btn"
+                      onClick={() => downloadStaticYaml(String(deliverSub.id), revealedYaml)}
+                    >
+                      <Download size={14} /> {t.deliveryStaticYamlBtn}
+                    </button>
+                    <span className="dc-muted">{revealedNotice || t.deliveryYamlNotice}</span>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="dc-muted">{t.deliveryLostUrlHint}</p>
+                {writable && deliveryCaps?.supports_import && (
+                  <form
+                    className="grid-form"
+                    onSubmit={e => {
+                      e.preventDefault()
+                      if (!importHolderUrl.trim()) return
+                      onPlan({
+                        alias: instance.alias,
+                        action: 'subscription.delivery.import',
+                        resourceId: String(deliverSub.id),
+                        ifRevision: revision || undefined,
+                        payload: { url: importHolderUrl.trim() },
+                        title: `${t.deliveryImportHolderBtn} (${String(deliverSub.device_name ?? '')})`,
+                      })
+                      setImportHolderUrl('')
+                      setDeliverSub(null)
+                    }}
+                  >
+                    <label className="span-full">
+                      <span>{t.deliveryImportHolderBtn}</span>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        data-testid="holder-import-url-input"
+                        placeholder={t.deliveryImportPlaceholder}
+                        value={importHolderUrl}
+                        onChange={e => setImportHolderUrl(e.target.value)}
+                      />
+                    </label>
+                    <div className="inline-actions span-full">
+                      <button type="submit" className="btn primary" data-testid="holder-import-submit">
+                        <Upload size={14} /> {t.deliveryImportSubmit}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn danger"
+                        data-testid="lost-url-rotate-btn"
+                        onClick={() => {
+                          onPlan({
+                            alias: instance.alias,
+                            action: 'subscription.rotate_url',
+                            resourceId: String(deliverSub.id),
+                            ifRevision: revision || undefined,
+                            payload: {},
+                            title: t.rotateUrl,
+                          })
+                          setDeliverSub(null)
+                        }}
+                      >
+                        <RefreshCw size={14} /> {t.rotateUrl}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </Drawer>
     </section>
   )
 }

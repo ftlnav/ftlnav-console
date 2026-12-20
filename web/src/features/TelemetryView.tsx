@@ -169,6 +169,9 @@ export function TelemetryView({
     }
   }, [instance.alias, instance.state, refreshTick])
 
+  // P0-03 fix: NEVER re-fetch 24h/30d/365d history on every 5s telemetry_revision tick!
+  const liveSeriesRev = resolution === 'raw_5s' ? snapshot?.telemetry_revision : 0
+
   useEffect(() => {
     if (instance.state !== 'online' || unsupported) return
     const ctrl = new AbortController()
@@ -207,6 +210,7 @@ export function TelemetryView({
       ctrl.abort()
     }
   }, [
+    instance.instance_id,
     instance.alias,
     instance.state,
     resolution,
@@ -217,7 +221,7 @@ export function TelemetryView({
     isHub,
     unsupported,
     refreshTick,
-    snapshot?.telemetry_revision,
+    liveSeriesRev,
   ])
 
   const unitMult = rateUnit === 'bits/s' ? 8 : 1
@@ -234,7 +238,10 @@ export function TelemetryView({
       ts: p.ts * 1000,
       value: p.gap || p.download_bps === null ? null : Number((p.download_bps * unitMult).toFixed(2)),
     }))
-    const observedRatio = pts.filter(p => !p.gap && p.upload_bps !== null).length / pts.length
+    const observedRatio =
+      typeof seriesData?.coverage === 'number'
+        ? seriesData.coverage
+        : pts.filter(p => !p.gap && p.upload_bps !== null).length / pts.length
     return [
       {
         id: 'upload',
@@ -489,6 +496,18 @@ export function TelemetryView({
         <TimeSeriesChart
           title={`${t.telemetryTitle} (${range} · ${resolutionLabel(resolution, t)})`}
           series={chartSeries}
+          fromTs={seriesData ? seriesData.from_ts * 1000 : undefined}
+          toTs={seriesData ? seriesData.to_ts * 1000 : undefined}
+          coverageText={
+            seriesData && typeof seriesData.coverage === 'number'
+              ? `${Math.round(seriesData.coverage * 100)}% (${seriesData.measured_buckets ?? '?'}/${seriesData.expected_buckets ?? '?'})`
+              : undefined
+          }
+          downsampledNotice={
+            seriesData?.downsampled
+              ? `${t.downsampledBadge} (${seriesData.bucket_secs}s)`
+              : undefined
+          }
           locale={locale}
           emptyTitle={t.telemetryNoData}
           tableToggleLabel={t.tableViewLabel}

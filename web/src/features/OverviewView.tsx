@@ -7,7 +7,7 @@ import {
 } from '@dashboard-collections/framework'
 import { formatUnitValue } from '@dashboard-collections/framework/charts'
 import { GraphView, type GraphEdge, type GraphNode } from '@dashboard-collections/framework/graph'
-import { HudFrame, SegmentedGauge, TechGridBackdrop, TelemetryReadout } from '@dashboard-collections/framework/hud'
+import { HudFrame, SegmentedGauge, SignalPulse, TechGridBackdrop, TelemetryReadout } from '@dashboard-collections/framework/hud'
 import {
   AlertList,
   EventTimeline,
@@ -34,6 +34,8 @@ export interface OverviewSectionHealth {
 
 interface Props {
   instance?: InstanceSummary
+  allInstances?: InstanceSummary[]
+  onSelectInstance?: (alias: string) => void
   deploymentMode?: 'hub_only' | 'outpost_only' | 'combined' | 'empty'
   statusData: Record<string, unknown> | null
   snapshotData: Record<string, unknown> | null
@@ -108,6 +110,8 @@ function toStatusValue(raw: string): StatusValue {
 
 export function OverviewView({
   instance,
+  allInstances = [],
+  onSelectInstance,
   deploymentMode,
   statusData,
   snapshotData,
@@ -348,14 +352,26 @@ export function OverviewView({
           status: isMeasuredLive ? 'healthy' : 'unknown',
           subtitle: total24hBytes !== null ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}` : '—',
         })
-        const activePairs = (pairs ?? []).length > 0 ? (pairs ?? []) : [{ pair_id: 'no-outpost', outpost_id: 'none', status: 'unknown' }]
+        const byOutpostMap = new Map(
+          (telemetrySnapshot?.by_outpost ?? []).map(row => [row.outpost_instance_id, row]),
+        )
+        const activePairs = pairs ?? []
         for (const pair of activePairs) {
           const outId = String(pair.outpost_id ?? pair.pair_id ?? 'outpost')
           const pStatus = String(pair.status ?? 'unknown')
           const sem: SemanticStatus = pStatus === 'active' ? 'healthy' : 'warning'
+          const opMetrics = byOutpostMap.get(outId)
+          const opRateTotal = opMetrics ? opMetrics.upload_bps + opMetrics.download_bps : 0
+          const opHasRate = opMetrics !== undefined && opRateTotal > 0
+          const op24hBytes = opMetrics ? opMetrics.upload_bytes_24h + opMetrics.download_bytes_24h : null
+          const opRateLabel = opMetrics
+            ? `↑ ${formatUnitValue(opMetrics.upload_bps, 'bytes/s')} · ↓ ${formatUnitValue(opMetrics.download_bps, 'bytes/s')}`
+            : '—'
+          const opFlow = pStatus === 'active' && opHasRate ? Math.max(1, Math.round(opRateTotal)) : 0
+          const opQuality = opMetrics ? (opHasRate ? 'measured' : 'stale') : 'missing'
           nodes.push({
             id: `outpost-${outId}`,
-            label: outId === 'none' ? 'Outpost (—)' : `Outpost ${outId.slice(0, 8)}`,
+            label: `Outpost ${outId.slice(0, 8)}`,
             kind: 'OUTPOST',
             status: sem,
             subtitle: t.graphPlaneData,
@@ -367,10 +383,10 @@ export function OverviewView({
             to: `outpost-${outId}`,
             directed: true,
             kind: 'data',
-            status: isMeasuredLive && pStatus === 'active' ? 'healthy' : 'unknown',
-            label: rateLabel,
-            flow: pStatus === 'active' ? rateFlow : 0,
-            quality: flowQuality,
+            status: opHasRate && pStatus === 'active' ? 'healthy' : 'unknown',
+            label: opRateLabel,
+            flow: opFlow,
+            quality: opQuality,
           })
           edges.push({
             id: `flow-${outId}-e`,
@@ -378,10 +394,10 @@ export function OverviewView({
             to: 'egress-agg',
             directed: true,
             kind: 'data',
-            status: isMeasuredLive && pStatus === 'active' ? 'healthy' : 'unknown',
-            label: total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : '—',
-            flow: pStatus === 'active' ? rateFlow : 0,
-            quality: flowQuality,
+            status: opHasRate && pStatus === 'active' ? 'healthy' : 'unknown',
+            label: op24hBytes !== null ? formatUnitValue(op24hBytes, 'bytes') : '—',
+            flow: opFlow,
+            quality: opQuality,
           })
           edges.push({
             id: `ctrl-hub-${outId}`,
@@ -602,25 +618,77 @@ export function OverviewView({
     }
   }, [instance, statusData, certificates, pairs, endpoints, auditItems, alerts, rssMbNum, healthRaw, sectionHealth.status, observedAt, revision, t])
 
+  // P0-05 fix: NEVER fabricate 100/75/35 health percentages! Compute exact verified checks x/y.
+  const sectionCheckList = [
+    sectionHealth.status,
+    sectionHealth.certificates,
+    sectionHealth.pairs,
+    sectionHealth.endpoints,
+  ]
+  const verifiedTotalChecks = sectionCheckList.filter(s => s !== 'unsupported').length
+  const verifiedOkChecks = sectionCheckList.filter(s => s === 'healthy' || s === 'empty').length
   const readinessRatio =
-    sectionHealth.status !== 'healthy'
+    verifiedTotalChecks === 0 || sectionHealth.status === 'unavailable'
       ? null
-      : healthRaw === 'ready' && alerts.length === 0
-        ? 1
-        : healthRaw === 'ready'
-          ? 0.75
-          : 0.35
+      : verifiedOkChecks / verifiedTotalChecks
+  const readinessText =
+    readinessRatio === null ? t.unavailable : `${verifiedOkChecks}/${verifiedTotalChecks}`
+
+  const globalInventoryStrip =
+    allInstances.length > 1 ? (
+      <section className="panel" aria-label={t.workspaceGlobal} data-testid="global-instance-inventory">
+        <h2>
+          {t.workspaceGlobal} ({allInstances.length})
+        </h2>
+        <div className="global-inventory-grid">
+          {allInstances.map(inst => {
+            const isActive = inst.instance_id === instance?.instance_id
+            return (
+              <button
+                key={inst.instance_id}
+                type="button"
+                className={`instance-tile ${isActive ? 'active' : ''}`}
+                data-testid={`global-tile-${inst.alias}`}
+                onClick={() => onSelectInstance?.(inst.alias)}
+              >
+                <div className="instance-tile-head">
+                  <strong>{inst.alias}</strong>
+                  <StatusBadge status={instanceSemanticStatus(inst.state)} label={stateBadgeLabel(inst.state, t)} />
+                </div>
+                <span className="dc-muted">
+                  {inst.product.toUpperCase()} · {inst.instance_id.slice(0, 8)} · {inst.product_version ?? '—'}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+    ) : null
 
   // --- FLIGHT HUD SKIN (Original geometric FUI cockpit layout) ---
   if (skin.shell === 'flight-hud') {
     return (
       <TechGridBackdrop>
         <section className="page-section hud-cockpit" aria-labelledby="overview-heading" data-testid="flight-hud-overview">
+          {globalInventoryStrip}
           <HudFrame
             title={t.hudDeckTitle}
-            subtitle={`${instance?.alias ?? '—'} · ${observedAt || '—'} · ${revision || '—'}`}
+            subtitle={`${instance?.alias ?? '—'} (${instance?.product.toUpperCase() ?? '—'}) · ${observedAt || '—'} · ${revision || '—'}`}
             status={healthSemantic}
             statusLabel={translateStatus(healthRaw, t)}
+            actions={
+              <SignalPulse
+                label={t.graphPlaneData}
+                rate={liveUpBps !== null || liveDownBps !== null ? (liveUpBps ?? 0) + (liveDownBps ?? 0) : null}
+                valueText={
+                  liveUpBps !== null || liveDownBps !== null
+                    ? `${formatUnitValue((liveUpBps ?? 0) + (liveDownBps ?? 0), 'bytes/s')}`
+                    : undefined
+                }
+                motion={effectiveMotion}
+                inactiveLabel={t.telemetryQualityMissing}
+              />
+            }
           >
             <div className="hud-three-col">
               <div className="hud-wing">
@@ -665,8 +733,9 @@ export function OverviewView({
 
               <div className="hud-wing">
                 <SegmentedGauge
-                  label={t.hudReadinessLabel}
+                  label={t.checksVerifiedLabel}
                   ratio={readinessRatio}
+                  valueText={readinessText}
                   status={healthSemantic}
                   missingLabel={t.unavailable}
                 />
@@ -715,6 +784,7 @@ export function OverviewView({
   if (skin.shell === 'sidebar') {
     return (
       <section className="page-section command-deck-overview" aria-labelledby="overview-heading" data-testid="command-deck-overview">
+        {globalInventoryStrip}
         <header className="workspace-header">
           <div>
             <h1 id="overview-heading">{t.overviewTitle}</h1>

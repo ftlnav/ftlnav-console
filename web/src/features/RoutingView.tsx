@@ -32,6 +32,12 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
 
   const writable = canWrite && instance.write_supported
 
+  const [policyDirty, setPolicyDirty] = useState(false)
+
+  useEffect(() => {
+    setPolicyDirty(false)
+  }, [instance.instance_id])
+
   useEffect(() => {
     if (instance.state !== 'online') return
     let cancelled = false
@@ -42,7 +48,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
         setRouting(r.data)
         setCatalog(c.data)
         setRevision(r.revision)
-        if (typeof r.data.default_policy === 'string') {
+        if (!policyDirty && typeof r.data.default_policy === 'string') {
           setNextDefault(r.data.default_policy)
           setExplainPolicy(r.data.default_policy)
         }
@@ -53,7 +59,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
     return () => {
       cancelled = true
     }
-  }, [instance.alias, instance.state, refreshTick])
+  }, [instance.instance_id, instance.alias, instance.state, refreshTick, policyDirty])
 
   const runSearch = async (offset = 0) => {
     setError('')
@@ -126,7 +132,10 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
             >
               <select
                 value={nextDefault}
-                onChange={e => setNextDefault(e.target.value)}
+                onChange={e => {
+                  setPolicyDirty(true)
+                  setNextDefault(e.target.value)
+                }}
                 data-testid="default-policy-select"
               >
                 {policies.map(p => (
@@ -303,9 +312,36 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
             </button>
           </form>
           {explainResult && (
-            <pre className="code-block" data-testid="explain-result">
-              {JSON.stringify(explainResult, null, 2)}
-            </pre>
+            <div className="result-box" data-testid="explain-result">
+              <div className="explain-chain">
+                <div className="explain-step">
+                  <strong>{t.explainMatchChain}</strong>
+                  <span className="pill good">{String(explainResult.decision ?? explainResult.action ?? explainResult.match_target ?? '—')}</span>
+                </div>
+                {Array.isArray(explainResult.steps ?? explainResult.matched_rules ?? explainResult.trace) &&
+                  ((explainResult.steps ?? explainResult.matched_rules ?? explainResult.trace) as Array<Record<string, unknown>>).map(
+                    (step, idx) => (
+                      <div key={idx} className="explain-step">
+                        <span>
+                          #{idx + 1} · {String(step.rule ?? step.set ?? step.source ?? 'rule')}
+                        </span>
+                        <code>{String(step.action ?? step.target ?? step.matched ?? '—')}</code>
+                      </div>
+                    ),
+                  )}
+                {explainResult.matched_rule !== undefined && (
+                  <div className="explain-step">
+                    <span>{t.sourceLabel}: {String(explainResult.source ?? explainResult.rule_set ?? 'policy')}</span>
+                    <code>{String(explainResult.matched_rule)}</code>
+                  </div>
+                )}
+              </div>
+              <p className="dc-muted">{t.explainLimitationNote}</p>
+              <details className="dc-raw-disclosure">
+                <summary>{t.rawDiagnosticsLabel}</summary>
+                <pre className="code-block">{JSON.stringify(explainResult, null, 2)}</pre>
+              </details>
+            </div>
           )}
         </article>
       </div>
