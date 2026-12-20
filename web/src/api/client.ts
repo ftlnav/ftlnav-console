@@ -148,6 +148,149 @@ export interface DeliveryPayload {
   one_time: boolean
 }
 
+export interface TelemetryStorageStats {
+  db_path: string
+  total_bytes: number
+  max_storage_bytes: number
+  watermark_exceeded: boolean
+  dropped_samples: number
+  telemetry_revision: number
+  last_sample_ts?: number | null
+  raw_series_count: number
+  minute_rows: number
+  hour_rows: number
+  day_rows: number
+  event_rows: number
+}
+
+export interface TelemetryCapabilities {
+  schema_version: number
+  supported: boolean
+  role: 'hub' | 'outpost'
+  authority: string
+  sample_interval_secs: number
+  resolutions: Array<'raw_5s' | 'minute' | 'hour' | 'day'>
+  retention: Record<string, number>
+  attribution_dimensions?: string[]
+  attribution_label?: string
+  direct_traffic_observable: boolean
+  storage: TelemetryStorageStats
+}
+
+export interface TelemetryWindowTotals {
+  upload: number
+  download: number
+  total: number
+}
+
+export interface TelemetryBreakdownRow {
+  endpoint_id?: string
+  protocol?: string
+  authorization_id?: string
+  user_id?: string
+  user_name?: string
+  device_id?: string
+  device_name?: string
+  subscription_id?: string
+  attribution_scope?: string
+  upload_bps: number
+  download_bps: number
+  upload_bytes_24h: number
+  download_bytes_24h: number
+}
+
+export interface TelemetrySnapshot {
+  schema_version: number
+  telemetry_revision: number
+  observed_at: string
+  last_sample_at?: string | null
+  freshness_secs?: number | null
+  quality: 'measured' | 'partial' | 'missing' | 'stale' | 'unsupported'
+  has_live_rate: boolean
+  role?: 'hub' | 'outpost'
+  authority?: string
+  attribution_label?: string
+  direct_traffic_observable?: boolean
+  rates_bps: {
+    upload: number | null
+    download: number | null
+  }
+  totals_bytes: {
+    '1h': TelemetryWindowTotals
+    '24h': TelemetryWindowTotals
+    '30d': TelemetryWindowTotals
+    '365d': TelemetryWindowTotals
+  }
+  by_endpoint: TelemetryBreakdownRow[]
+  by_protocol: TelemetryBreakdownRow[]
+  by_authorization?: TelemetryBreakdownRow[]
+  by_user?: TelemetryBreakdownRow[]
+  by_device?: TelemetryBreakdownRow[]
+  by_subscription?: TelemetryBreakdownRow[]
+  unattributed_bytes_24h?: TelemetryWindowTotals
+  federation_push?: Array<{
+    pair_id: string
+    status: string
+    last_pushed_seq: number
+    last_ack_at?: string | null
+    accepted_total: number
+    duplicate_total: number
+    rejected_total: number
+    last_error?: string | null
+  }>
+  storage: TelemetryStorageStats
+}
+
+export interface TelemetrySeriesPoint {
+  ts: number
+  observed_at: string
+  upload_bytes: number | null
+  download_bytes: number | null
+  upload_bps: number | null
+  download_bps: number | null
+  gap: boolean
+  quality: string
+}
+
+export interface TelemetrySeriesResponse {
+  resolution: 'raw_5s' | 'minute' | 'hour' | 'day'
+  from_ts: number
+  to_ts: number
+  bucket_secs: number
+  points: TelemetrySeriesPoint[]
+}
+
+export interface TelemetryEventItem {
+  id: string
+  ts: number
+  severity: 'info' | 'warning' | 'critical' | string
+  category: string
+  source: string
+  title: string
+  detail?: string | null
+  endpoint_id?: string | null
+  pair_id?: string | null
+}
+
+export interface SseLiveBundle {
+  alias: string
+  product: 'hub' | 'outpost'
+  instance_id: string
+  online: boolean
+  health: string
+  revision: string
+  observed_at: string
+  status: Record<string, unknown> | null
+  telemetry: TelemetrySnapshot | null
+  telemetry_error?: string | null
+  telemetry_events?: TelemetryEventItem[] | null
+  certificates?: Record<string, unknown>[] | null
+  pairs?: Record<string, unknown>[] | null
+  endpoints?: Record<string, unknown>[] | null
+  sseAlerts?: Array<{ id: string; severity: 'info' | 'warning' | 'critical'; title: string; observed_at: string }>
+  lastOperationEvent?: { operation_id?: string; action?: string; state?: string; observed_at?: string } | null
+}
+
 let csrfToken = ''
 let onUnauthorized: (() => void) | undefined
 
@@ -314,6 +457,52 @@ export const api = {
   getDiagnostics: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/diagnostics`,
+      { signal },
+    ),
+  getTelemetryCapabilities: (alias: string, signal?: AbortSignal) =>
+    request<{ revision: string; observed_at: string; data: TelemetryCapabilities }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/telemetry/capabilities`,
+      { signal },
+    ),
+  getTelemetrySnapshot: (alias: string, signal?: AbortSignal) =>
+    request<{ revision: string; observed_at: string; data: TelemetrySnapshot }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/telemetry/snapshot`,
+      { signal },
+    ),
+  getTelemetrySeries: (
+    alias: string,
+    params: {
+      resolution?: 'raw_5s' | 'minute' | 'hour' | 'day'
+      from_ts?: number
+      to_ts?: number
+      endpoint_id?: string
+      protocol?: string
+      user_id?: string
+      device_id?: string
+      subscription_id?: string
+      max_points?: number
+    },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams()
+    if (params.resolution) qs.set('resolution', params.resolution)
+    if (params.from_ts !== undefined) qs.set('from_ts', String(params.from_ts))
+    if (params.to_ts !== undefined) qs.set('to_ts', String(params.to_ts))
+    if (params.endpoint_id) qs.set('endpoint_id', params.endpoint_id)
+    if (params.protocol) qs.set('protocol', params.protocol)
+    if (params.user_id) qs.set('user_id', params.user_id)
+    if (params.device_id) qs.set('device_id', params.device_id)
+    if (params.subscription_id) qs.set('subscription_id', params.subscription_id)
+    if (params.max_points !== undefined) qs.set('max_points', String(params.max_points))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<{ revision: string; observed_at: string; data: TelemetrySeriesResponse }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/telemetry/series${suffix}`,
+      { signal },
+    )
+  },
+  getTelemetryEvents: (alias: string, limit = 50, signal?: AbortSignal) =>
+    request<{ revision: string; observed_at: string; data: { items: TelemetryEventItem[]; total: number } }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/telemetry/events?limit=${limit}`,
       { signal },
     ),
   getAudit: (alias: string, signal?: AbortSignal) =>

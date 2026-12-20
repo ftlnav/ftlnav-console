@@ -5,15 +5,22 @@ import {
   type Observations,
   type StatusValue,
 } from '@dashboard-collections/framework'
+import { formatUnitValue } from '@dashboard-collections/framework/charts'
 import { GraphView, type GraphEdge, type GraphNode } from '@dashboard-collections/framework/graph'
 import { HudFrame, SegmentedGauge, TechGridBackdrop, TelemetryReadout } from '@dashboard-collections/framework/hud'
-import { AlertList, EventTimeline, type AlertItem, type TimelineEvent } from '@dashboard-collections/framework/observability'
+import {
+  AlertList,
+  EventTimeline,
+  type AlertItem,
+  type LiveConnectionState,
+  type TimelineEvent,
+} from '@dashboard-collections/framework/observability'
 import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
 import { DetailGrid, KeyValueList, MetricCard } from '@dashboard-collections/framework/table'
 import type { AppearancePreset } from '@dashboard-collections/framework/theme'
 import type { Locale } from '@dashboard-collections/framework/i18n'
 import { RotateCcw, Sliders } from 'lucide-react'
-import type { InstanceSummary, SkinManifest } from '../api/client.ts'
+import type { InstanceSummary, SkinManifest, TelemetrySnapshot } from '../api/client.ts'
 import { translateStatus, translateWidgetId, type ConsoleMessages } from '../i18n/messages.ts'
 import { instanceSemanticStatus, stateBadgeLabel, type NavTab } from '../components/ShellLayout.tsx'
 
@@ -27,8 +34,12 @@ export interface OverviewSectionHealth {
 
 interface Props {
   instance?: InstanceSummary
+  deploymentMode?: 'hub_only' | 'outpost_only' | 'combined' | 'empty'
   statusData: Record<string, unknown> | null
   snapshotData: Record<string, unknown> | null
+  telemetrySnapshot?: TelemetrySnapshot | null
+  sseState?: LiveConnectionState
+  sseAlerts?: Array<{ id: string; severity: 'info' | 'warning' | 'critical'; title: string; observed_at: string }>
   certificates: Record<string, unknown>[] | null
   pairs: Record<string, unknown>[] | null
   endpoints: Record<string, unknown>[] | null
@@ -97,8 +108,12 @@ function toStatusValue(raw: string): StatusValue {
 
 export function OverviewView({
   instance,
+  deploymentMode,
   statusData,
   snapshotData,
+  telemetrySnapshot,
+  sseState,
+  sseAlerts = [],
   certificates,
   pairs,
   endpoints,
@@ -118,7 +133,15 @@ export function OverviewView({
   onUpdateWidgets,
 }: Props) {
   const [editingGrid, setEditingGrid] = useState(false)
+  const [graphPlane, setGraphPlane] = useState<'control' | 'data'>('data')
   const [ackedAlerts, setAckedAlerts] = useState<Set<string>>(() => new Set())
+
+  const liveUpBps = telemetrySnapshot?.rates_bps?.upload ?? null
+  const liveDownBps = telemetrySnapshot?.rates_bps?.download ?? null
+  const total24hBytes = telemetrySnapshot?.totals_bytes?.['24h']?.total ?? null
+  const liveTotalRate =
+    liveUpBps !== null || liveDownBps !== null ? (liveUpBps ?? 0) + (liveDownBps ?? 0) : 0
+  const isMeasuredLive = telemetrySnapshot?.quality === 'measured' && liveTotalRate > 0
 
   const resources =
     (statusData?.resources as Record<string, unknown> | undefined) ??
@@ -196,55 +219,245 @@ export function OverviewView({
         })
       }
     }
+    if (telemetrySnapshot?.storage?.watermark_exceeded) {
+      list.push({
+        id: 'telemetry-watermark',
+        severity: 'warning',
+        source: instance?.alias ?? 'local',
+        timestamp: ts,
+        title:
+          locale === 'zh-CN'
+            ? '遥测存储达到 64 MiB 高水位（已触发旧桶淘汰保护）'
+            : 'Telemetry storage reached 64 MiB watermark (eviction active)',
+        action: onNavigate ? (
+          <button type="button" className="btn ghost xs" onClick={() => onNavigate('telemetry')}>
+            {t.navTelemetry}
+          </button>
+        ) : undefined,
+      })
+    }
+    for (const sa of sseAlerts) {
+      list.push({
+        id: sa.id,
+        severity: sa.severity,
+        source: instance?.alias ?? 'sse',
+        timestamp: sa.observed_at,
+        title: sa.title,
+      })
+    }
     return list
-  }, [instance, statusData, healthRaw, certificates, pairs, observedAt, locale, t])
+  }, [instance, statusData, healthRaw, certificates, pairs, telemetrySnapshot, sseAlerts, observedAt, locale, t, onNavigate])
 
-  // Build static control-plane mini topology from real pairs (NEVER fake traffic!)
+  // Control Plane vs Data Plane topology (NEVER draws Hub as a proxy data relay!)
   const { topoNodes, topoEdges } = useMemo(() => {
     const nodes: GraphNode[] = []
     const edges: GraphEdge[] = []
-    if (instance) {
+    if (!instance) return { topoNodes: nodes, topoEdges: edges }
+
+    if (graphPlane === 'data') {
+      const rateFlow = isMeasuredLive ? Math.max(1, Math.round(liveTotalRate)) : 0
+      const flowQuality = telemetrySnapshot?.quality === 'measured' ? 'measured' : telemetrySnapshot?.quality === 'stale' ? 'stale' : 'missing'
+      const rateLabel =
+        liveUpBps !== null || liveDownBps !== null
+          ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
+          : t.telemetryQualityMissing
+
       nodes.push({
-        id: `local-${instance.alias}`,
-        label: instance.name ?? instance.alias,
-        kind: instance.product.toUpperCase(),
-        status: instanceSemanticStatus(instance.state),
-        statusLabel: stateBadgeLabel(instance.state, t),
-        subtitle: instance.instance_id.slice(0, 8),
-        badge: t.authorityLocal,
+        id: 'client-authz',
+        label: t.graphClientNode,
+        kind: 'CLIENT',
+        status: isMeasuredLive ? 'healthy' : 'unknown',
+        subtitle: t.attributionScopeLogical,
       })
-      for (const pair of pairs ?? []) {
-        const isHub = instance.product === 'hub'
-        const peerId = String(isHub ? pair.outpost_id ?? pair.pair_id : pair.hub_id ?? pair.local_id)
-        const pairStatus = String(pair.status ?? 'unknown')
-        const semantic: SemanticStatus =
-          pairStatus === 'active' ? 'healthy' : pairStatus === 'pending' ? 'warning' : 'critical'
-        const grant = pair.grant as Record<string, unknown> | null | undefined
+
+      if (instance.product === 'outpost') {
         nodes.push({
-          id: `peer-${peerId}`,
-          label: `${isHub ? 'Outpost' : 'Hub'} ${peerId.slice(0, 8)}`,
-          kind: isHub ? 'OUTPOST' : 'HUB',
-          status: semantic,
-          statusLabel: translateStatus(pairStatus, t),
-          subtitle: t.fedRemoteReadOnly,
-          badge: t.authorityRemote,
+          id: `outpost-${instance.alias}`,
+          label: instance.name ?? instance.alias,
+          kind: 'OUTPOST',
+          status: instanceSemanticStatus(instance.state),
+          statusLabel: stateBadgeLabel(instance.state, t),
+          badge: t.authorityLocal,
+        })
+        nodes.push({
+          id: 'egress-agg',
+          label: t.graphEgressNode,
+          kind: 'EGRESS',
+          status: isMeasuredLive ? 'healthy' : 'unknown',
+          subtitle: total24hBytes !== null ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}` : '—',
         })
         edges.push({
-          id: `edge-${String(pair.pair_id ?? pair.local_id ?? peerId)}`,
-          from: isHub ? `local-${instance.alias}` : `peer-${peerId}`,
-          to: isHub ? `peer-${peerId}` : `local-${instance.alias}`,
+          id: 'flow-c-o',
+          from: 'client-authz',
+          to: `outpost-${instance.alias}`,
           directed: true,
-          kind: 'control',
-          status: semantic,
-          label: grant
-            ? `${Array.isArray(grant.allowed_endpoint_ids) ? grant.allowed_endpoint_ids.length : 0} ep`
-            : translateStatus(pairStatus, t),
-          flow: 0,
+          kind: 'data',
+          status: isMeasuredLive ? 'healthy' : 'unknown',
+          label: rateLabel,
+          flow: rateFlow,
+          quality: flowQuality,
         })
+        edges.push({
+          id: 'flow-o-e',
+          from: `outpost-${instance.alias}`,
+          to: 'egress-agg',
+          directed: true,
+          kind: 'data',
+          status: isMeasuredLive ? 'healthy' : 'unknown',
+          label: total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : '—',
+          flow: rateFlow,
+          quality: flowQuality,
+        })
+        // Control plane peers (Hubs) connect ONLY via dashed control edge (flow=0)
+        for (const pair of pairs ?? []) {
+          const hubPeerId = String(pair.hub_id ?? pair.local_id ?? 'hub')
+          nodes.push({
+            id: `ctrl-hub-${hubPeerId}`,
+            label: `Hub ${hubPeerId.slice(0, 8)}`,
+            kind: 'HUB',
+            status: String(pair.status) === 'active' ? 'healthy' : 'warning',
+            subtitle: t.graphPlaneControl,
+            badge: t.authorityRemote,
+          })
+          edges.push({
+            id: `ctrl-edge-${hubPeerId}`,
+            from: `ctrl-hub-${hubPeerId}`,
+            to: `outpost-${instance.alias}`,
+            directed: true,
+            kind: 'control',
+            status: 'info',
+            label: t.graphPlaneControl,
+            flow: 0,
+          })
+        }
+      } else {
+        // Hub view: Hub is strictly a control-plane node; data flows Client -> Outpost(s) -> Egress!
+        nodes.push({
+          id: `ctrl-hub-${instance.alias}`,
+          label: instance.name ?? instance.alias,
+          kind: 'HUB',
+          status: instanceSemanticStatus(instance.state),
+          subtitle: t.graphPlaneControl,
+          badge: t.authorityLocal,
+        })
+        nodes.push({
+          id: 'egress-agg',
+          label: t.graphEgressNode,
+          kind: 'EGRESS',
+          status: isMeasuredLive ? 'healthy' : 'unknown',
+          subtitle: total24hBytes !== null ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}` : '—',
+        })
+        const activePairs = (pairs ?? []).length > 0 ? (pairs ?? []) : [{ pair_id: 'no-outpost', outpost_id: 'none', status: 'unknown' }]
+        for (const pair of activePairs) {
+          const outId = String(pair.outpost_id ?? pair.pair_id ?? 'outpost')
+          const pStatus = String(pair.status ?? 'unknown')
+          const sem: SemanticStatus = pStatus === 'active' ? 'healthy' : 'warning'
+          nodes.push({
+            id: `outpost-${outId}`,
+            label: outId === 'none' ? 'Outpost (—)' : `Outpost ${outId.slice(0, 8)}`,
+            kind: 'OUTPOST',
+            status: sem,
+            badge: t.authorityRemote,
+          })
+          edges.push({
+            id: `flow-c-${outId}`,
+            from: 'client-authz',
+            to: `outpost-${outId}`,
+            directed: true,
+            kind: 'data',
+            status: isMeasuredLive && pStatus === 'active' ? 'healthy' : 'unknown',
+            label: rateLabel,
+            flow: pStatus === 'active' ? rateFlow : 0,
+            quality: flowQuality,
+          })
+          edges.push({
+            id: `flow-${outId}-e`,
+            from: `outpost-${outId}`,
+            to: 'egress-agg',
+            directed: true,
+            kind: 'data',
+            status: isMeasuredLive && pStatus === 'active' ? 'healthy' : 'unknown',
+            label: total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : '—',
+            flow: pStatus === 'active' ? rateFlow : 0,
+            quality: flowQuality,
+          })
+          edges.push({
+            id: `ctrl-hub-${outId}`,
+            from: `ctrl-hub-${instance.alias}`,
+            to: `outpost-${outId}`,
+            directed: true,
+            kind: 'control',
+            status: sem,
+            label: t.graphPlaneControl,
+            flow: 0,
+          })
+        }
       }
+      return { topoNodes: nodes, topoEdges: edges }
+    }
+
+    // Control Plane static view
+    nodes.push({
+      id: `local-${instance.alias}`,
+      label: instance.name ?? instance.alias,
+      kind: instance.product.toUpperCase(),
+      status: instanceSemanticStatus(instance.state),
+      statusLabel: stateBadgeLabel(instance.state, t),
+      subtitle: instance.instance_id.slice(0, 8),
+      badge: t.authorityLocal,
+    })
+    for (const pair of pairs ?? []) {
+      const isHub = instance.product === 'hub'
+      const peerId = String(isHub ? pair.outpost_id ?? pair.pair_id : pair.hub_id ?? pair.local_id)
+      const pairStatus = String(pair.status ?? 'unknown')
+      const semantic: SemanticStatus =
+        pairStatus === 'active' ? 'healthy' : pairStatus === 'pending' ? 'warning' : 'critical'
+      const grant = pair.grant as Record<string, unknown> | null | undefined
+      nodes.push({
+        id: `peer-${peerId}`,
+        label: `${isHub ? 'Outpost' : 'Hub'} ${peerId.slice(0, 8)}`,
+        kind: isHub ? 'OUTPOST' : 'HUB',
+        status: semantic,
+        statusLabel: translateStatus(pairStatus, t),
+        subtitle: t.fedRemoteReadOnly,
+        badge: t.authorityRemote,
+      })
+      edges.push({
+        id: `edge-${String(pair.pair_id ?? pair.local_id ?? peerId)}`,
+        from: isHub ? `local-${instance.alias}` : `peer-${peerId}`,
+        to: isHub ? `peer-${peerId}` : `local-${instance.alias}`,
+        directed: true,
+        kind: 'control',
+        status: semantic,
+        label: grant
+          ? `${Array.isArray(grant.allowed_endpoint_ids) ? grant.allowed_endpoint_ids.length : 0} ep`
+          : translateStatus(pairStatus, t),
+        flow: 0,
+      })
     }
     return { topoNodes: nodes, topoEdges: edges }
-  }, [instance, pairs, t])
+  }, [instance, pairs, graphPlane, isMeasuredLive, liveTotalRate, liveUpBps, liveDownBps, total24hBytes, telemetrySnapshot, t])
+
+  const planeToggle = (
+    <div className="btn-group" role="group" aria-label="Topology plane">
+      <button
+        type="button"
+        className={`btn small ${graphPlane === 'data' ? 'primary' : 'ghost'}`}
+        data-testid="graph-plane-data"
+        onClick={() => setGraphPlane('data')}
+      >
+        {t.graphPlaneData}
+      </button>
+      <button
+        type="button"
+        className={`btn small ${graphPlane === 'control' ? 'primary' : 'ghost'}`}
+        data-testid="graph-plane-control"
+        onClick={() => setGraphPlane('control')}
+      >
+        {t.graphPlaneControl}
+      </button>
+    </div>
+  )
 
   const timelineEvents: TimelineEvent[] = useMemo(
     () =>
@@ -431,16 +644,20 @@ export function OverviewView({
               </div>
 
               <div className="hud-center">
+                <div className="panel-toolbar">{planeToggle}</div>
                 <GraphView
-                  title={t.hudTopologyTitle}
+                  title={graphPlane === 'data' ? t.graphPlaneData : t.hudTopologyTitle}
                   nodes={topoNodes}
                   edges={topoEdges}
                   motion={effectiveMotion}
-                  notice={t.telemetryPending008B}
+                  notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
                   listToggleLabel={t.fedGraphListToggle}
                   graphToggleLabel={t.fedGraphCanvasToggle}
-                  onSelectNode={() => onNavigate?.('federation')}
-                  legend={[{ label: t.fedGraphTitle, kind: 'dashed', status: 'healthy' }]}
+                  onSelectNode={() => onNavigate?.(graphPlane === 'data' ? 'telemetry' : 'federation')}
+                  legend={[
+                    { label: t.graphPlaneData, kind: 'solid', status: 'healthy' },
+                    { label: t.graphPlaneControl, kind: 'dashed', status: 'info' },
+                  ]}
                 />
               </div>
 
@@ -452,15 +669,17 @@ export function OverviewView({
                   missingLabel={t.unavailable}
                 />
                 <TelemetryReadout
-                  label={t.certificatesTitle}
-                  value={certificates !== null ? certificates.length : null}
-                  unit={locale === 'zh-CN' ? '份' : 'certs'}
-                  status={sectionHealth.certificates}
+                  label={t.rateUpload}
+                  value={liveUpBps !== null ? formatUnitValue(liveUpBps, 'bytes/s') : null}
+                  status={isMeasuredLive ? 'healthy' : 'unknown'}
+                  meta={`SSE: ${sseState ?? 'idle'}`}
                 />
-                <div className="hud-telemetry-note" data-testid="telemetry-008b-notice">
-                  <StatusBadge status="info" label="008B" />
-                  <span>{t.telemetryPending008B}</span>
-                </div>
+                <TelemetryReadout
+                  label={t.rateDownload}
+                  value={liveDownBps !== null ? formatUnitValue(liveDownBps, 'bytes/s') : null}
+                  status={isMeasuredLive ? 'healthy' : 'unknown'}
+                  meta={total24hBytes !== null ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}` : t.telemetryQualityMissing}
+                />
               </div>
             </div>
           </HudFrame>
@@ -524,29 +743,39 @@ export function OverviewView({
             missingLabel={t.unavailable}
           />
           <MetricCard
-            label={t.widgetResourceTelemetry}
-            value={rssMbNum}
-            unit="MiB"
-            status={rssMbNum !== null ? 'healthy' : 'unavailable'}
-            statusLabel={rssMbNum !== null ? t.statusHealthy : t.unavailable}
+            label={t.telemetryTitle}
+            value={total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : null}
+            status={isMeasuredLive ? 'healthy' : 'unknown'}
+            statusLabel={
+              liveUpBps !== null || liveDownBps !== null
+                ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
+                : t.telemetryQualityMissing
+            }
             source={instance?.alias}
-            observedAt={observedAt}
-            missingLabel={t.unavailable}
-            detail={<span className="dc-muted" data-testid="telemetry-008b-notice">{t.telemetryPending008B}</span>}
+            observedAt={telemetrySnapshot?.last_sample_at ?? observedAt}
+            missingLabel={t.telemetryQualityMissing}
+            detail={
+              <button type="button" className="btn ghost xs" onClick={() => onNavigate?.('telemetry')}>
+                {t.navTelemetry}
+              </button>
+            }
           />
         </DetailGrid>
 
         <div className="two-col-grid">
-          <GraphView
-            title={t.fedGraphTitle}
-            nodes={topoNodes}
-            edges={topoEdges}
-            motion={effectiveMotion}
-            notice={t.fedGraphNotice}
-            listToggleLabel={t.fedGraphListToggle}
-            graphToggleLabel={t.fedGraphCanvasToggle}
-            onSelectNode={() => onNavigate?.('federation')}
-          />
+          <article className="panel">
+            <div className="panel-toolbar">{planeToggle}</div>
+            <GraphView
+              title={graphPlane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
+              nodes={topoNodes}
+              edges={topoEdges}
+              motion={effectiveMotion}
+              notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
+              listToggleLabel={t.fedGraphListToggle}
+              graphToggleLabel={t.fedGraphCanvasToggle}
+              onSelectNode={() => onNavigate?.(graphPlane === 'data' ? 'telemetry' : 'federation')}
+            />
+          </article>
           <article className="panel">
             <h2>{t.attentionItems}</h2>
             <AlertList
@@ -589,7 +818,14 @@ export function OverviewView({
               { key: 'certs', label: t.certificatesTitle, value: certificates !== null ? String(certificates.length) : t.unavailable },
               { key: 'rss', label: 'RSS', value: rssMbNum !== null ? `${rssMbNum} MiB` : t.unavailable },
               { key: 'obs', label: t.observedAt, value: observedAt || '—' },
-              { key: 'tel', label: t.widgetResourceTelemetry, value: t.telemetryPending008B },
+              {
+                key: 'tel',
+                label: t.telemetryTitle,
+                value:
+                  total24hBytes !== null
+                    ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')} · 24h ${formatUnitValue(total24hBytes, 'bytes')}`
+                    : t.telemetryQualityMissing,
+              },
             ]}
           />
         </article>
@@ -652,8 +888,21 @@ export function OverviewView({
         </div>
       </header>
 
-      <div className="panel" data-testid="telemetry-008b-notice">
-        <StatusBadge status="info" label="008B" /> <span className="muted-text">{t.telemetryPending008B}</span>
+      <div className="panel" data-testid="live-telemetry-summary-bar">
+        <div className="inline-actions">
+          <StatusBadge status={isMeasuredLive ? 'healthy' : 'info'} label={t.navTelemetry} />
+          <span>
+            {liveUpBps !== null || liveDownBps !== null
+              ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')} · 24h: ${formatUnitValue(total24hBytes ?? 0, 'bytes')}`
+              : t.telemetryNoData}
+          </span>
+          {deploymentMode === 'combined' && <StatusBadge status="warning" label={t.authorityCombinedNote} />}
+          {onNavigate && (
+            <button type="button" className="btn small" onClick={() => onNavigate('telemetry')}>
+              {t.navTelemetry}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="surface-shell" data-testid="dc-dashboard-surface">
@@ -672,16 +921,19 @@ export function OverviewView({
         />
       </div>
 
-      <GraphView
-        title={t.fedGraphTitle}
-        nodes={topoNodes}
-        edges={topoEdges}
-        motion={effectiveMotion}
-        notice={t.fedGraphNotice}
-        listToggleLabel={t.fedGraphListToggle}
-        graphToggleLabel={t.fedGraphCanvasToggle}
-        onSelectNode={() => onNavigate?.('federation')}
-      />
+      <article className="panel">
+        <div className="panel-toolbar">{planeToggle}</div>
+        <GraphView
+          title={graphPlane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
+          nodes={topoNodes}
+          edges={topoEdges}
+          motion={effectiveMotion}
+          notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
+          listToggleLabel={t.fedGraphListToggle}
+          graphToggleLabel={t.fedGraphCanvasToggle}
+          onSelectNode={() => onNavigate?.(graphPlane === 'data' ? 'telemetry' : 'federation')}
+        />
+      </article>
     </section>
   )
 }

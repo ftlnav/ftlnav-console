@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { useLocaleMessages, usePreferredLocale } from '@dashboard-collections/framework/i18n-react'
 import { useReducedMotion } from '@dashboard-collections/framework/motion'
 import { ToastProvider, type SemanticStatus } from '@dashboard-collections/framework/overlays'
+import { createSseLiveDataSource, useLiveDataSource } from '@dashboard-collections/framework/observability'
 import { useResolvedTheme } from '@dashboard-collections/framework/theme-react'
 import type { StudioSelection } from '@dashboard-collections/framework/settings'
 import {
@@ -13,6 +14,7 @@ import {
   type InstanceSummary,
   type SessionInfo,
   type SkinManifest,
+  type SseLiveBundle,
 } from '../api/client.ts'
 import { OperationModal, type PendingOperationRequest } from '../components/OperationModal.tsx'
 import { ShellLayout, type NavItem, type NavTab } from '../components/ShellLayout.tsx'
@@ -23,6 +25,7 @@ import { OperationsView } from '../features/OperationsView.tsx'
 import { OverviewView, type OverviewSectionHealth } from '../features/OverviewView.tsx'
 import { RoutingView } from '../features/RoutingView.tsx'
 import { SettingsView } from '../features/SettingsView.tsx'
+import { TelemetryView } from '../features/TelemetryView.tsx'
 import { consoleMessages } from '../i18n/messages.ts'
 import {
   applyDocumentLocale,
@@ -228,7 +231,10 @@ export function App() {
   const navItems: NavItem[] = useMemo(() => {
     const list: NavItem[] = [{ id: 'overview', label: t.navOverview, group: 'core' }]
     if (activeInstance) {
-      list.push({ id: 'federation', label: t.navFederation, group: 'core' })
+      list.push(
+        { id: 'telemetry', label: t.navTelemetry, group: 'core' },
+        { id: 'federation', label: t.navFederation, group: 'core' },
+      )
       if (activeInstance.product === 'hub') {
         list.push(
           { id: 'devices', label: t.navDevices, group: 'hub' },
@@ -243,6 +249,92 @@ export function App() {
     list.push({ id: 'settings', label: t.navSettings, group: 'system' })
     return list
   }, [activeInstance, deploymentMode, t])
+
+  // Single aggregated same-origin SSE connection per tab via Framework createSseLiveDataSource
+  const sseSource = useMemo(() => {
+    if (!session || !activeInstance || activeInstance.state !== 'online') return null
+    const alias = activeInstance.alias
+    return createSseLiveDataSource<SseLiveBundle, Record<string, unknown>>({
+      url: `/api/v1/events/stream?alias=${encodeURIComponent(alias)}`,
+      baseRetryMs: 1000,
+      maxRetryMs: 15000,
+      staleAfterMs: 35000,
+      onUnauthorized: () => {
+        overviewAbortRef.current?.abort()
+        setCsrfToken('')
+        setSession(null)
+        setPendingOp(null)
+      },
+      applyEvent: (current, eventType, payload) => {
+        if (eventType === 'snapshot' || eventType === 'delta') {
+          const next = payload as unknown as SseLiveBundle
+          return {
+            ...next,
+            sseAlerts: current?.sseAlerts ?? [],
+            lastOperationEvent: current?.lastOperationEvent ?? null,
+          }
+        }
+        if (eventType === 'health' && current) {
+          return {
+            ...current,
+            health: String(payload.health ?? current.health),
+            online: typeof payload.online === 'boolean' ? payload.online : current.online,
+            observed_at: String(payload.observed_at ?? current.observed_at),
+          }
+        }
+        if (eventType === 'alert' && current) {
+          const alertEntry = {
+            id: `sse-alert-${String(payload.observed_at ?? Date.now())}-${String(payload.title ?? '')}`,
+            severity: (payload.severity === 'critical' || payload.severity === 'warning' ? payload.severity : 'info') as
+              | 'info'
+              | 'warning'
+              | 'critical',
+            title: String(payload.title ?? 'Alert'),
+            observed_at: String(payload.observed_at ?? new Date().toISOString()),
+          }
+          const prev = current.sseAlerts ?? []
+          const deduped = [alertEntry, ...prev.filter(a => a.title !== alertEntry.title)].slice(0, 20)
+          return { ...current, sseAlerts: deduped }
+        }
+        if (eventType === 'operation_status' && current) {
+          return {
+            ...current,
+            lastOperationEvent: {
+              operation_id: typeof payload.operation_id === 'string' ? payload.operation_id : undefined,
+              action: typeof payload.action === 'string' ? payload.action : undefined,
+              state: typeof payload.state === 'string' ? payload.state : undefined,
+              observed_at: typeof payload.observed_at === 'string' ? payload.observed_at : undefined,
+            },
+          }
+        }
+        return current
+      },
+    })
+  }, [session?.session_id, activeInstance?.alias, activeInstance?.state])
+
+  const sseSnap = useLiveDataSource(sseSource, Boolean(sseSource))
+
+  // Merge live SSE payloads into overview state without extra HTTP polling
+  useEffect(() => {
+    const bundle = sseSnap.data
+    if (!bundle || bundle.alias !== activeAliasRef.current) return
+    if (bundle.status) setStatusData(bundle.status)
+    if (bundle.certificates) setCertificates(bundle.certificates)
+    if (bundle.pairs) setPairs(bundle.pairs)
+    if (bundle.endpoints) setEndpoints(bundle.endpoints)
+    if (bundle.observed_at) setObservedAt(bundle.observed_at)
+    if (bundle.revision) setRevision(bundle.revision)
+    if (bundle.online) {
+      setLastSuccessMs(Date.now())
+      setStale(false)
+    }
+  }, [sseSnap.data])
+
+  useEffect(() => {
+    if (sseSnap.data?.lastOperationEvent?.operation_id) {
+      setRefreshTick(v => v + 1)
+    }
+  }, [sseSnap.data?.lastOperationEvent?.operation_id])
 
   useEffect(() => {
     if (!navItems.some(n => n.id === activeTab)) {
@@ -516,7 +608,18 @@ export function App() {
         activeInstance={activeInstance}
         activeTab={activeTab}
         navItems={navItems}
-        stale={stale}
+        stale={stale || sseSnap.connectionState === 'stale'}
+        sseState={sseSnap.connectionState}
+        sseCursor={sseSnap.cursor}
+        onToggleSsePause={
+          sseSource
+            ? () => {
+                if (sseSnap.connectionState === 'paused') sseSource.resume()
+                else sseSource.pause()
+              }
+            : undefined
+        }
+        onReconnectSse={sseSource ? () => sseSource.reconnect() : undefined}
         journalLocked={journalLocked}
         journalLockReason={opJournal?.reason}
         canWrite={session.can_write}
@@ -551,8 +654,12 @@ export function App() {
               <OverviewView
                 key={activeInstance?.alias ?? 'empty'}
                 instance={activeInstance}
+                deploymentMode={deploymentMode}
                 statusData={statusData}
                 snapshotData={snapshotData}
+                telemetrySnapshot={sseSnap.data?.telemetry ?? null}
+                sseState={sseSnap.connectionState}
+                sseAlerts={sseSnap.data?.sseAlerts ?? []}
                 certificates={certificates}
                 pairs={pairs}
                 endpoints={endpoints}
@@ -575,10 +682,25 @@ export function App() {
               />
             )}
 
+            {activeTab === 'telemetry' && activeInstance && (
+              <TelemetryView
+                key={activeInstance.alias}
+                instance={activeInstance}
+                deploymentMode={deploymentMode}
+                liveSnapshot={sseSnap.data?.telemetry ?? null}
+                liveEvents={sseSnap.data?.telemetry_events ?? null}
+                liveError={sseSnap.data?.telemetry_error ?? null}
+                sseState={sseSnap.connectionState}
+                refreshTick={refreshTick}
+                t={t}
+              />
+            )}
+
             {activeTab === 'federation' && activeInstance && (
               <FederationView
                 key={activeInstance.alias}
                 instance={activeInstance}
+                telemetrySnapshot={sseSnap.data?.telemetry ?? null}
                 canWrite={session.can_write && !journalLocked}
                 effectiveMotion={motionState.effective}
                 refreshTick={refreshTick}

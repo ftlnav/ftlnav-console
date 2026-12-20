@@ -1,9 +1,12 @@
 import {
   Activity,
+  BarChart3,
   Compass,
   Globe,
   LogOut,
   Network,
+  Pause,
+  Play,
   RefreshCw,
   Server,
   Settings,
@@ -13,6 +16,7 @@ import {
 import type { CSSProperties, ReactNode } from 'react'
 import { AppShell, type ShellNavItem } from '@dashboard-collections/framework/shell'
 import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
+import type { LiveConnectionState } from '@dashboard-collections/framework/observability'
 import { HudReticle } from '@dashboard-collections/framework/hud'
 import type { SkinShellKind } from '@dashboard-collections/framework/motion'
 import type { InstanceSummary, SkinManifest } from '../api/client.ts'
@@ -21,6 +25,7 @@ import { BUILTIN_SKINS } from '../skins/registry.ts'
 
 export type NavTab =
   | 'overview'
+  | 'telemetry'
   | 'federation'
   | 'devices'
   | 'routing'
@@ -50,6 +55,10 @@ interface Props {
   activeTab: NavTab
   navItems: NavItem[]
   stale: boolean
+  sseState?: LiveConnectionState
+  sseCursor?: string | null
+  onToggleSsePause?: () => void
+  onReconnectSse?: () => void
   journalLocked: boolean
   journalLockReason?: string
   canWrite: boolean
@@ -68,6 +77,8 @@ function tabIcon(id: NavTab) {
   switch (id) {
     case 'overview':
       return <Activity size={16} aria-hidden="true" />
+    case 'telemetry':
+      return <BarChart3 size={16} aria-hidden="true" />
     case 'federation':
       return <Network size={16} aria-hidden="true" />
     case 'devices':
@@ -144,6 +155,10 @@ export function ShellLayout({
   activeTab,
   navItems,
   stale,
+  sseState,
+  sseCursor,
+  onToggleSsePause,
+  onReconnectSse,
   journalLocked,
   journalLockReason,
   canWrite,
@@ -267,6 +282,59 @@ export function ShellLayout({
         </>
       )}
       {!canWrite && <StatusBadge status="permission-denied" label={t.readOnlySessionBanner} />}
+      {sseState && sseState !== 'idle' && (
+        <span className="sse-status-inline" data-testid="sse-status-chip" data-sse-state={sseState}>
+          <StatusBadge
+            status={
+              sseState === 'live'
+                ? 'healthy'
+                : sseState === 'paused' || sseState === 'connecting' || sseState === 'reconnecting'
+                  ? 'warning'
+                  : sseState === 'stale'
+                    ? 'stale'
+                    : 'critical'
+            }
+            label={
+              sseState === 'live'
+                ? t.sseLive
+                : sseState === 'connecting'
+                  ? t.sseConnecting
+                  : sseState === 'reconnecting'
+                    ? t.sseReconnecting
+                    : sseState === 'stale'
+                      ? t.sseStale
+                      : sseState === 'paused'
+                        ? t.ssePaused
+                        : sseState === 'unauthorized'
+                          ? t.sseUnauthorized
+                          : t.sseClosed
+            }
+          />
+          {sseCursor && <code className="sse-cursor-tag">{sseCursor}</code>}
+          {onToggleSsePause && (sseState === 'live' || sseState === 'paused' || sseState === 'stale') && (
+            <button
+              type="button"
+              className="btn ghost xs"
+              data-testid="sse-pause-toggle"
+              onClick={onToggleSsePause}
+              title={sseState === 'paused' ? t.sseResumeBtn : t.ssePauseBtn}
+            >
+              {sseState === 'paused' ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
+              <span>{sseState === 'paused' ? t.sseResumeBtn : t.ssePauseBtn}</span>
+            </button>
+          )}
+          {onReconnectSse && (sseState === 'stale' || sseState === 'reconnecting' || sseState === 'error' || sseState === 'closed') && (
+            <button
+              type="button"
+              className="btn ghost xs"
+              data-testid="sse-reconnect-btn"
+              onClick={onReconnectSse}
+            >
+              {t.sseReconnectBtn}
+            </button>
+          )}
+        </span>
+      )}
       {stale && <StatusBadge status="stale" label={t.statusStale} />}
       {journalLocked && <StatusBadge status="critical" label={t.journalLockedTitle} />}
     </>
