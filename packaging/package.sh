@@ -48,6 +48,13 @@ for asset in web/dist/assets/*; do
     fi
 done
 install -d -m 0755 -- "$stage/$bundle/third-party-licenses"
+framework_commit=$(sed -n 's/^framework_commit=//p' packaging/build-web.sh)
+framework_tgz_name=$(sed -n 's/^framework_tgz_name=//p' packaging/build-web.sh)
+test -n "$framework_commit"
+test -n "$framework_tgz_name"
+test -f "web/.framework-cache/$framework_tgz_name"
+framework_tarball_sha256=$(sha256sum "web/.framework-cache/$framework_tgz_name" | cut -d' ' -f1)
+test -n "$framework_tarball_sha256"
 {
     printf 'source_commit=%s\n' "$source_commit"
     printf 'target=%s\n' "$target"
@@ -58,8 +65,9 @@ install -d -m 0755 -- "$stage/$bundle/third-party-licenses"
     printf 'cargo_lock_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)"
     printf 'pnpm_lock_sha256=%s\n' "$(sha256sum web/pnpm-lock.yaml | cut -d' ' -f1)"
     printf 'framework_source=https://github.com/JerrySkywalker/dashboard-collections.git\n'
-    printf 'framework_commit=043267f1bd0efa55474c6eaa3c0992e2c88ccbee\n'
-    printf 'framework_tarball_sha256=%s\n' "$(sha256sum web/.framework-cache/dashboard-collections-framework-0.4.0-rc.2.tgz | cut -d' ' -f1)"
+    printf 'framework_commit=%s\n' "$framework_commit"
+    printf 'framework_tarball_name=%s\n' "$framework_tgz_name"
+    printf 'framework_tarball_sha256=%s\n' "$framework_tarball_sha256"
     printf 'node_version=%s\n' "$(node --version)"
     printf 'pnpm_version=%s\n' "$(pnpm --version)"
     printf 'rustc=%s\n' "$(rustc "+$toolchain" --version)"
