@@ -1102,11 +1102,16 @@
     border-color: var(--dc-accent);
     background: color-mix(in srgb, var(--dc-accent) 12%, var(--dc-elevated));
   }
-  .btn.primary {
-    background: var(--dc-accent);
-    border-color: var(--dc-accent);
-    color: var(--dc-accent-ink);
-    font-weight: 600;
+  .btn.primary,
+  .btn-group .btn.primary {
+    background: var(--dc-accent, #8c9eff) !important;
+    border-color: var(--dc-accent, #8c9eff) !important;
+    color: #0b1120 !important;
+    font-weight: 650;
+  }
+  [data-theme-mode='light'] .btn.primary,
+  [data-theme-mode='light'] .btn-group .btn.primary {
+    color: #ffffff !important;
   }
   .btn.primary:hover:not(:disabled) {
     filter: brightness(1.06);
@@ -1283,5 +1288,27 @@
   .delivery-drawer-body {
     display: grid;
     gap: 14px;
+  }
+  /* Classic top-nav: prevent clipping 8-item nav & logout wrap on 1280px–1520px viewports */
+  @media (min-width: 841px) and (max-width: 1560px) {
+    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar {
+      flex-wrap: wrap;
+      row-gap: 6px;
+      padding: 6px 14px;
+    }
+    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar-left {
+      flex: 0 1 auto;
+    }
+    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar-actions {
+      flex: 0 0 auto;
+      flex-wrap: nowrap;
+      gap: 6px;
+    }
+    .dc-app-shell[data-layout='top-nav'] .dc-shell-topbar-nav {
+      order: 3;
+      flex: 1 0 100%;
+      border-top: 1px solid var(--dc-border);
+      padding-top: 5px;
+    }
   }
 }
