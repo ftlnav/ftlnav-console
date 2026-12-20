@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { useLocaleMessages, usePreferredLocale } from '@dashboard-collections/framework/i18n-react'
+import { useReducedMotion } from '@dashboard-collections/framework/motion'
+import { ToastProvider, type SemanticStatus } from '@dashboard-collections/framework/overlays'
 import { useResolvedTheme } from '@dashboard-collections/framework/theme-react'
 import type { StudioSelection } from '@dashboard-collections/framework/settings'
 import {
@@ -18,7 +20,7 @@ import { DevicesSubscriptionsView } from '../features/DevicesSubscriptionsView.t
 import { EndpointsView } from '../features/EndpointsView.tsx'
 import { FederationView } from '../features/FederationView.tsx'
 import { OperationsView } from '../features/OperationsView.tsx'
-import { OverviewView } from '../features/OverviewView.tsx'
+import { OverviewView, type OverviewSectionHealth } from '../features/OverviewView.tsx'
 import { RoutingView } from '../features/RoutingView.tsx'
 import { SettingsView } from '../features/SettingsView.tsx'
 import { consoleMessages } from '../i18n/messages.ts'
@@ -39,6 +41,8 @@ const DEFAULT_PREFS: ConsolePreferences = {
   mode: 'dark',
   density: 'comfortable',
   reduced_motion: false,
+  motion: 'system',
+  sidebar_collapsed: false,
   typography: 'system',
   chart_palette: 'scientific',
   accent: null,
@@ -56,6 +60,17 @@ const DEFAULT_PREFS: ConsolePreferences = {
   hidden_widgets: [],
   custom_skins: [],
   appearance_presets: [],
+}
+
+function errorToSemanticStatus(err: unknown): SemanticStatus {
+  if (err instanceof ApiError) {
+    if (err.code === 'not_supported') return 'unsupported'
+    if (err.code === 'forbidden' || err.code === 'permission_denied' || err.status === 403) {
+      return 'permission-denied'
+    }
+    return 'unavailable'
+  }
+  return 'unavailable'
 }
 
 export function App() {
@@ -76,13 +91,20 @@ export function App() {
   const [activeAlias, setActiveAlias] = useState('')
   const [activeTab, setActiveTab] = useState<NavTab>('overview')
 
-  // Live overview telemetry state
+  // Live overview state with explicit per-section truth (never coerce failure -> 0 or [])
   const [statusData, setStatusData] = useState<Record<string, unknown> | null>(null)
   const [snapshotData, setSnapshotData] = useState<Record<string, unknown> | null>(null)
-  const [certificates, setCertificates] = useState<Record<string, unknown>[]>([])
-  const [pairs, setPairs] = useState<Record<string, unknown>[]>([])
-  const [endpoints, setEndpoints] = useState<Record<string, unknown>[]>([])
-  const [auditItems, setAuditItems] = useState<Record<string, unknown>[]>([])
+  const [certificates, setCertificates] = useState<Record<string, unknown>[] | null>(null)
+  const [pairs, setPairs] = useState<Record<string, unknown>[] | null>(null)
+  const [endpoints, setEndpoints] = useState<Record<string, unknown>[] | null>(null)
+  const [auditItems, setAuditItems] = useState<Record<string, unknown>[] | null>(null)
+  const [sectionHealth, setSectionHealth] = useState<OverviewSectionHealth>({
+    status: 'loading',
+    certificates: 'loading',
+    pairs: 'loading',
+    endpoints: 'loading',
+    audit: 'loading',
+  })
   const [observedAt, setObservedAt] = useState('')
   const [revision, setRevision] = useState('')
   const [lastSuccessMs, setLastSuccessMs] = useState<number>(0)
@@ -92,9 +114,18 @@ export function App() {
 
   const [pendingOp, setPendingOp] = useState<PendingOperationRequest | null>(null)
 
+  // Monotonic generation & AbortController refs preventing stale/out-of-order overwrites across switches
+  const registryGenRef = useRef(0)
+  const overviewGenRef = useRef(0)
+  const overviewAbortRef = useRef<AbortController | null>(null)
+  const activeAliasRef = useRef(activeAlias)
+  activeAliasRef.current = activeAlias
+
   const resolvedLocale = usePreferredLocale(session ? preferences.locale : early.locale)
   const uiLocale: 'zh-CN' | 'en' = resolvedLocale === 'zh-CN' ? 'zh-CN' : 'en'
   const { messages: t } = useLocaleMessages(consoleMessages, uiLocale)
+  const motionPref = preferences.motion ?? (preferences.reduced_motion ? 'off' : 'system')
+  const motionState = useReducedMotion(motionPref)
 
   useEffect(() => {
     applyDocumentLocale(uiLocale)
@@ -112,6 +143,7 @@ export function App() {
   )
 
   const handleSignOut = useCallback(() => {
+    overviewAbortRef.current?.abort()
     void api.logout().catch(() => undefined)
     setCsrfToken('')
     setSession(null)
@@ -119,6 +151,10 @@ export function App() {
     setActiveAlias('')
     setStatusData(null)
     setSnapshotData(null)
+    setCertificates(null)
+    setPairs(null)
+    setEndpoints(null)
+    setAuditItems(null)
     setPendingOp(null)
     setPreviewTheme(undefined)
     setPreviewSkin(null)
@@ -126,12 +162,12 @@ export function App() {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      overviewAbortRef.current?.abort()
       setSession(null)
       setPendingOp(null)
     })
   }, [])
 
-  // Bootstrap session on mount
   useEffect(() => {
     const controller = new AbortController()
     void api
@@ -155,11 +191,12 @@ export function App() {
     return () => controller.abort()
   }, [])
 
-  // Load preferences & instances after authentication
   const loadRegistry = useCallback(async () => {
+    const gen = ++registryGenRef.current
     setRefreshing(true)
     try {
       const [prefRes, instRes] = await Promise.all([api.getPreferences(), api.getInstances()])
+      if (gen !== registryGenRef.current) return
       setPreferences(prefRes.preferences)
       rememberPresentation(prefRes.preferences)
       setDeploymentMode(instRes.deployment_mode)
@@ -172,9 +209,9 @@ export function App() {
       setLastSuccessMs(Date.now())
       setStale(false)
     } catch {
-      setStale(true)
+      if (gen === registryGenRef.current) setStale(true)
     } finally {
-      setRefreshing(false)
+      if (gen === registryGenRef.current) setRefreshing(false)
     }
   }, [])
 
@@ -188,7 +225,6 @@ export function App() {
     [instances, activeAlias],
   )
 
-  // Compute capability-gated navigation based on active instance role & deployment mode
   const navItems: NavItem[] = useMemo(() => {
     const list: NavItem[] = [{ id: 'overview', label: t.navOverview, group: 'core' }]
     if (activeInstance) {
@@ -208,69 +244,168 @@ export function App() {
     return list
   }, [activeInstance, deploymentMode, t])
 
-  // Ensure activeTab stays valid when switching between Hub and Outpost instances
   useEffect(() => {
     if (!navItems.some(n => n.id === activeTab)) {
       setActiveTab('overview')
     }
   }, [navItems, activeTab])
 
-  // Poll active instance overview telemetry independently every 15s (60s when backgrounded)
-  const loadOverview = useCallback(async () => {
-    if (!session || !activeInstance) return
-    setRefreshing(true)
-    try {
-      if (activeInstance.state === 'online') {
-        const [st, cert, pr, ep, aud] = await Promise.all([
-          api.getStatus(activeInstance.alias),
-          api.getCertificates(activeInstance.alias).catch(() => null),
-          api.getFederationPairs(activeInstance.alias).catch(() => null),
-          api.getEndpoints(activeInstance.alias).catch(() => null),
-          api.getAudit(activeInstance.alias).catch(() => null),
-        ])
-        setStatusData(st.data)
-        setSnapshotData(null)
-        setObservedAt(st.observed_at)
-        setRevision(st.revision)
-        setCertificates((cert?.data.certificates as Record<string, unknown>[]) ?? [])
-        setPairs(pr?.data.items ?? [])
-        setEndpoints(ep?.data.items ?? [])
-        setAuditItems(aud?.console_audit ?? [])
-        setLastSuccessMs(Date.now())
-        setStale(false)
-      } else if (activeInstance.state === 'online_v1_readonly') {
-        const snap = await api.getSnapshot(activeInstance.alias)
-        const s = snap.snapshot
-        setSnapshotData(s)
-        setStatusData(null)
-        setObservedAt(String(s.observed_at ?? ''))
-        setRevision('')
-        setCertificates((s.certificates as Record<string, unknown>[]) ?? [])
-        setPairs((s.pairs as Record<string, unknown>[]) ?? [])
-        setEndpoints((s.endpoints as Record<string, unknown>[]) ?? [])
-        setAuditItems([])
-        setLastSuccessMs(Date.now())
-        setStale(false)
-      } else {
-        setStatusData(null)
-        setSnapshotData(null)
-        setCertificates([])
-        setPairs([])
-        setEndpoints([])
-      }
-    } catch {
-      setStale(true)
-    } finally {
-      setRefreshing(false)
-    }
-  }, [session, activeInstance])
+  // Race-safe overview loader with AbortController + generation key + per-section truth
+  const loadOverview = useCallback(
+    async (clearExisting = false) => {
+      if (!session || !activeInstance) return
+      overviewAbortRef.current?.abort()
+      const controller = new AbortController()
+      overviewAbortRef.current = controller
+      const gen = ++overviewGenRef.current
+      const targetAlias = activeInstance.alias
+      setRefreshing(true)
 
+      if (clearExisting) {
+        setStatusData(null)
+        setSnapshotData(null)
+        setCertificates(null)
+        setPairs(null)
+        setEndpoints(null)
+        setAuditItems(null)
+        setSectionHealth({
+          status: 'loading',
+          certificates: 'loading',
+          pairs: 'loading',
+          endpoints: 'loading',
+          audit: 'loading',
+        })
+      }
+
+      const staleGuard = () =>
+        controller.signal.aborted || gen !== overviewGenRef.current || activeAliasRef.current !== targetAlias
+
+      try {
+        if (activeInstance.state === 'online') {
+          const [stRes, certRes, prRes, epRes, audRes] = await Promise.allSettled([
+            api.getStatus(targetAlias, controller.signal),
+            api.getCertificates(targetAlias, controller.signal),
+            api.getFederationPairs(targetAlias, controller.signal),
+            api.getEndpoints(targetAlias, controller.signal),
+            api.getAudit(targetAlias, controller.signal),
+          ])
+          if (staleGuard()) return
+
+          if (stRes.status === 'fulfilled') {
+            setStatusData(stRes.value.data)
+            setSnapshotData(null)
+            setObservedAt(stRes.value.observed_at)
+            setRevision(stRes.value.revision)
+          } else {
+            setStatusData(null)
+          }
+
+          const certItems = certRes.status === 'fulfilled'
+            ? ((certRes.value.data.certificates as Record<string, unknown>[]) ?? [])
+            : null
+          const pairItems = prRes.status === 'fulfilled' ? (prRes.value.data.items ?? []) : null
+          const epItems = epRes.status === 'fulfilled' ? (epRes.value.data.items ?? []) : null
+          const audList = audRes.status === 'fulfilled' ? (audRes.value.console_audit ?? []) : null
+
+          setCertificates(certItems)
+          setPairs(pairItems)
+          setEndpoints(epItems)
+          setAuditItems(audList)
+
+          const nextHealth: OverviewSectionHealth = {
+            status: stRes.status === 'fulfilled' ? 'healthy' : errorToSemanticStatus(stRes.reason),
+            certificates:
+              certRes.status === 'fulfilled'
+                ? certItems && certItems.length === 0 ? 'empty' : 'healthy'
+                : errorToSemanticStatus(certRes.reason),
+            pairs:
+              prRes.status === 'fulfilled'
+                ? pairItems && pairItems.length === 0 ? 'empty' : 'healthy'
+                : errorToSemanticStatus(prRes.reason),
+            endpoints:
+              epRes.status === 'fulfilled'
+                ? epItems && epItems.length === 0 ? 'empty' : 'healthy'
+                : errorToSemanticStatus(epRes.reason),
+            audit:
+              audRes.status === 'fulfilled'
+                ? audList && audList.length === 0 ? 'empty' : 'healthy'
+                : errorToSemanticStatus(audRes.reason),
+          }
+          setSectionHealth(nextHealth)
+
+          if (stRes.status === 'fulfilled') {
+            setLastSuccessMs(Date.now())
+            setStale(false)
+          } else {
+            setStale(true)
+          }
+        } else if (activeInstance.state === 'online_v1_readonly') {
+          const snap = await api.getSnapshot(targetAlias, controller.signal)
+          if (staleGuard()) return
+          const s = snap.snapshot
+          setSnapshotData(s)
+          setStatusData(null)
+          setObservedAt(String(s.observed_at ?? ''))
+          setRevision('')
+          setCertificates((s.certificates as Record<string, unknown>[]) ?? [])
+          setPairs((s.pairs as Record<string, unknown>[]) ?? [])
+          setEndpoints((s.endpoints as Record<string, unknown>[]) ?? [])
+          setAuditItems(null)
+          setSectionHealth({
+            status: 'partial',
+            certificates: 'healthy',
+            pairs: 'healthy',
+            endpoints: 'healthy',
+            audit: 'unsupported',
+          })
+          setLastSuccessMs(Date.now())
+          setStale(false)
+        } else {
+          const st: SemanticStatus =
+            activeInstance.state === 'permission_denied' || activeInstance.state === 'wrong_instance'
+              ? 'permission-denied'
+              : activeInstance.state === 'not_supported'
+                ? 'unsupported'
+                : 'unavailable'
+          setStatusData(null)
+          setSnapshotData(null)
+          setCertificates(null)
+          setPairs(null)
+          setEndpoints(null)
+          setAuditItems(null)
+          setObservedAt(activeInstance.observed_at ?? '')
+          setRevision('')
+          setSectionHealth({
+            status: st,
+            certificates: st,
+            pairs: st,
+            endpoints: st,
+            audit: st,
+          })
+          setStale(false)
+        }
+      } catch {
+        if (!staleGuard()) {
+          setStale(true)
+          setSectionHealth(prev => ({ ...prev, status: 'unavailable' }))
+        }
+      } finally {
+        if (!staleGuard()) setRefreshing(false)
+      }
+    },
+    [session, activeInstance],
+  )
+
+  // Clear existing data when switching active instance so old instance never flashes under new alias!
+  const prevAliasRef = useRef(activeAlias)
   useEffect(() => {
     if (!session || !activeInstance) return
-    void loadOverview()
+    const switched = prevAliasRef.current !== activeInstance.alias
+    prevAliasRef.current = activeInstance.alias
+    void loadOverview(switched)
     const tick = () => {
       if (document.hidden) return
-      void loadOverview()
+      void loadOverview(false)
     }
     const interval = window.setInterval(tick, 15_000)
     const staleCheck = window.setInterval(() => {
@@ -281,6 +416,7 @@ export function App() {
     return () => {
       window.clearInterval(interval)
       window.clearInterval(staleCheck)
+      overviewAbortRef.current?.abort()
     }
   }, [session, activeInstance, loadOverview, lastSuccessMs, refreshTick])
 
@@ -308,6 +444,10 @@ export function App() {
   }
 
   const themeStyle = resolvedTheme.css as CSSProperties
+  const opJournal = statusData?.operation_journal as
+    | { locked?: boolean; reason?: string; message?: string }
+    | undefined
+  const journalLocked = opJournal?.locked === true
 
   if (!authChecked) {
     return (
@@ -358,153 +498,166 @@ export function App() {
   }
 
   return (
-    <ShellLayout
-      skin={activeSkin}
-      themeStyle={themeStyle}
-      appearanceMode={resolvedTheme.mode}
-      density={preferences.density}
-      reducedMotion={preferences.reduced_motion}
-      locale={uiLocale}
-      deploymentMode={deploymentMode}
-      instances={instances}
-      activeAlias={activeAlias}
-      activeInstance={activeInstance}
-      activeTab={activeTab}
-      navItems={navItems}
-      stale={stale}
-      canWrite={session.can_write}
-      refreshing={refreshing}
-      t={t}
-      onSelectInstance={alias => {
-        setActiveAlias(alias)
-        setRefreshTick(v => v + 1)
-      }}
-      onSelectTab={setActiveTab}
-      onQuickLocale={loc => void savePreferences({ ...preferences, locale: loc })}
-      onQuickSkin={skinId => {
-        setPreviewSkin(null)
-        void savePreferences({ ...preferences, skin: skinId })
-      }}
-      onRefresh={() => {
-        void loadRegistry()
-        setRefreshTick(v => v + 1)
-      }}
-      onSignOut={handleSignOut}
-    >
-      {instances.length === 0 && activeTab !== 'settings' ? (
-        <section className="panel empty-state" data-testid="empty-instances-panel">
-          <h1>{t.emptyInstancesTitle}</h1>
-          <p>{t.emptyInstancesBody}</p>
-          <pre className="code-block">{registrationHint}</pre>
-        </section>
-      ) : (
-        <>
-          {activeTab === 'overview' && (
-            <OverviewView
-              instance={activeInstance}
-              statusData={statusData}
-              snapshotData={snapshotData}
-              certificates={certificates}
-              pairs={pairs}
-              endpoints={endpoints}
-              auditItems={auditItems}
-              observedAt={observedAt}
-              revision={revision}
-              skin={activeSkin}
-              appearance={effectiveAppearance}
-              locale={uiLocale}
-              timeZone={preferences.time_zone}
-              widgetOrder={preferences.widget_order}
-              hiddenWidgets={preferences.hidden_widgets}
-              t={t}
-              onUpdateWidgets={(order, hidden) =>
-                void savePreferences({ ...preferences, widget_order: order, hidden_widgets: hidden })
-              }
-            />
-          )}
-
-          {activeTab === 'federation' && activeInstance && (
-            <FederationView
-              instance={activeInstance}
-              canWrite={session.can_write}
-              refreshTick={refreshTick}
-              t={t}
-              onPlan={setPendingOp}
-            />
-          )}
-
-          {activeTab === 'devices' && activeInstance?.product === 'hub' && (
-            <DevicesSubscriptionsView
-              instance={activeInstance}
-              canWrite={session.can_write}
-              refreshTick={refreshTick}
-              t={t}
-              onPlan={setPendingOp}
-            />
-          )}
-
-          {activeTab === 'routing' && activeInstance?.product === 'hub' && (
-            <RoutingView
-              instance={activeInstance}
-              canWrite={session.can_write}
-              refreshTick={refreshTick}
-              t={t}
-              onPlan={setPendingOp}
-            />
-          )}
-
-          {activeTab === 'endpoints' && activeInstance && (
-            <EndpointsView
-              instance={activeInstance}
-              canWrite={session.can_write}
-              refreshTick={refreshTick}
-              t={t}
-              onPlan={setPendingOp}
-            />
-          )}
-
-          {activeTab === 'operations' && activeInstance && (
-            <OperationsView
-              instance={activeInstance}
-              canWrite={session.can_write}
-              refreshTick={refreshTick}
-              t={t}
-              onPlan={setPendingOp}
-            />
-          )}
-
-          {activeTab === 'settings' && (
-            <SettingsView
-              locale={uiLocale}
-              preferences={preferences}
-              preset={effectiveAppearance}
-              activeSkin={activeSkin}
-              previewSkin={previewSkin}
-              session={session}
-              instances={instances}
-              t={t}
-              onSavePreferences={savePreferences}
-              onPreviewTheme={setPreviewTheme}
-              onPreviewSkin={setPreviewSkin}
-              onSignOut={handleSignOut}
-            />
-          )}
-        </>
-      )}
-
-      <OperationModal
-        request={pendingOp}
+    <ToastProvider>
+      <ShellLayout
+        skin={activeSkin}
+        themeStyle={themeStyle}
+        appearanceMode={resolvedTheme.mode}
+        density={preferences.density}
+        effectiveMotion={motionState.effective}
+        sidebarCollapsed={Boolean(preferences.sidebar_collapsed)}
+        onSidebarCollapsedChange={collapsed => {
+          void savePreferences({ ...preferences, sidebar_collapsed: collapsed })
+        }}
+        locale={uiLocale}
+        deploymentMode={deploymentMode}
+        instances={instances}
+        activeAlias={activeAlias}
+        activeInstance={activeInstance}
+        activeTab={activeTab}
+        navItems={navItems}
+        stale={stale}
+        journalLocked={journalLocked}
+        journalLockReason={opJournal?.reason}
+        canWrite={session.can_write}
+        refreshing={refreshing}
         t={t}
-        onClose={() => setPendingOp(null)}
-        onCommitted={() => {
+        onSelectInstance={alias => {
+          overviewAbortRef.current?.abort()
+          setActiveAlias(alias)
+          setRefreshTick(v => v + 1)
+        }}
+        onSelectTab={setActiveTab}
+        onQuickLocale={loc => void savePreferences({ ...preferences, locale: loc })}
+        onQuickSkin={skinId => {
+          setPreviewSkin(null)
+          void savePreferences({ ...preferences, skin: skinId })
+        }}
+        onRefresh={() => {
           void loadRegistry()
           setRefreshTick(v => v + 1)
         }}
-        onRefreshState={() => {
-          void loadRegistry()
-          setRefreshTick(v => v + 1)
-        }}
-      />
-    </ShellLayout>
+        onSignOut={handleSignOut}
+      >
+        {instances.length === 0 && activeTab !== 'settings' ? (
+          <section className="panel empty-state" data-testid="empty-instances-panel">
+            <h1>{t.emptyInstancesTitle}</h1>
+            <p>{t.emptyInstancesBody}</p>
+            <pre className="code-block">{registrationHint}</pre>
+          </section>
+        ) : (
+          <>
+            {activeTab === 'overview' && (
+              <OverviewView
+                instance={activeInstance}
+                statusData={statusData}
+                snapshotData={snapshotData}
+                certificates={certificates}
+                pairs={pairs}
+                endpoints={endpoints}
+                auditItems={auditItems}
+                sectionHealth={sectionHealth}
+                observedAt={observedAt}
+                revision={revision}
+                skin={activeSkin}
+                appearance={effectiveAppearance}
+                effectiveMotion={motionState.effective}
+                locale={uiLocale}
+                timeZone={preferences.time_zone}
+                widgetOrder={preferences.widget_order}
+                hiddenWidgets={preferences.hidden_widgets}
+                t={t}
+                onNavigate={setActiveTab}
+                onUpdateWidgets={(order, hidden) =>
+                  void savePreferences({ ...preferences, widget_order: order, hidden_widgets: hidden })
+                }
+              />
+            )}
+
+            {activeTab === 'federation' && activeInstance && (
+              <FederationView
+                instance={activeInstance}
+                canWrite={session.can_write && !journalLocked}
+                effectiveMotion={motionState.effective}
+                refreshTick={refreshTick}
+                t={t}
+                onPlan={setPendingOp}
+              />
+            )}
+
+            {activeTab === 'devices' && activeInstance?.product === 'hub' && (
+              <DevicesSubscriptionsView
+                instance={activeInstance}
+                canWrite={session.can_write && !journalLocked}
+                refreshTick={refreshTick}
+                t={t}
+                onPlan={setPendingOp}
+              />
+            )}
+
+            {activeTab === 'routing' && activeInstance?.product === 'hub' && (
+              <RoutingView
+                instance={activeInstance}
+                canWrite={session.can_write && !journalLocked}
+                refreshTick={refreshTick}
+                t={t}
+                onPlan={setPendingOp}
+              />
+            )}
+
+            {activeTab === 'endpoints' && activeInstance && (
+              <EndpointsView
+                instance={activeInstance}
+                canWrite={session.can_write && !journalLocked}
+                refreshTick={refreshTick}
+                t={t}
+                onPlan={setPendingOp}
+              />
+            )}
+
+            {activeTab === 'operations' && activeInstance && (
+              <OperationsView
+                instance={activeInstance}
+                canWrite={session.can_write && !journalLocked}
+                refreshTick={refreshTick}
+                t={t}
+                onPlan={setPendingOp}
+              />
+            )}
+
+            {activeTab === 'settings' && (
+              <SettingsView
+                locale={uiLocale}
+                preferences={preferences}
+                preset={effectiveAppearance}
+                activeSkin={activeSkin}
+                previewSkin={previewSkin}
+                session={session}
+                instances={instances}
+                t={t}
+                onSavePreferences={savePreferences}
+                onPreviewTheme={setPreviewTheme}
+                onPreviewSkin={setPreviewSkin}
+                onSignOut={handleSignOut}
+              />
+            )}
+          </>
+        )}
+
+        <OperationModal
+          request={pendingOp}
+          t={t}
+          onClose={() => setPendingOp(null)}
+          onCommitted={() => {
+            void loadRegistry()
+            setRefreshTick(v => v + 1)
+          }}
+          onRefreshState={() => {
+            void loadRegistry()
+            setRefreshTick(v => v + 1)
+          }}
+        />
+      </ShellLayout>
+    </ToastProvider>
   )
 }

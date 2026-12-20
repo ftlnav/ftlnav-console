@@ -140,6 +140,7 @@ fn map_v2_error(request_id: &str, err: V2Error) -> Response {
                 "message": err.message,
                 "revision": err.revision,
                 "observed_at": err.observed_at,
+                "not_sent": err.not_sent,
             })),
         )
             .into_response(),
@@ -1142,7 +1143,9 @@ async fn operations_commit(
             )
         }
         Err(err) => {
-            let outcome = if err.code == "outcome_unknown" || err.code == "timeout" {
+            let outcome = if err.not_sent {
+                "not_sent"
+            } else if err.code == "outcome_unknown" || err.code == "timeout" {
                 "outcome_unknown"
             } else {
                 "rejected"
@@ -1525,5 +1528,133 @@ mod tests {
         let mut extra = good;
         extra["customCss"] = json!("body { display: none }");
         assert!(validate_skin(&extra).is_err());
+
+        // All 4 built-in skins (Classic, Command Deck, Flight HUD, Minimal) validate cleanly.
+        let builtins = appearance::builtin_skins();
+        assert_eq!(builtins.len(), 4);
+        assert!(builtins.iter().any(|s| s.id == "flight-hud"));
+        for skin in &builtins {
+            let v = serde_json::to_value(skin).unwrap();
+            assert!(validate_skin(&v).is_ok());
+        }
+        // Motion and sidebar_collapsed preference fields validate and reject invalid values.
+        let mut prefs = serde_json::to_value(appearance::Preferences::default()).unwrap();
+        prefs["skin"] = json!("flight-hud");
+        prefs["motion"] = json!("off");
+        prefs["sidebar_collapsed"] = json!(true);
+        assert!(appearance::validate_preferences(&prefs).is_ok());
+        prefs["motion"] = json!("turbo");
+        assert!(appearance::validate_preferences(&prefs).is_err());
+    }
+
+    #[tokio::test]
+    async fn commit_oversized_and_eof_map_to_outcome_unknown_while_missing_socket_is_not_sent() {
+        use std::os::unix::fs::PermissionsExt;
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::UnixListener;
+
+        let dir = std::env::temp_dir().join(format!("ftl-console-ux08-{}", random_hex(8).unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let inst_id = uuid::Uuid::parse_str("11111111-2222-4333-8444-555555555555").unwrap();
+        let instance = Instance {
+            alias: "fault".into(),
+            product: "hub".into(),
+            instance_id: inst_id,
+            directory: dir.clone(),
+            unit_name: "ftlnav-hub-fault.service".into(),
+            reading: Arc::new(Mutex::new(())),
+        };
+
+        // 1. Missing socket -> definitely NOT sent (not_sent == true, api_unavailable, NOT outcome_unknown).
+        let missing_err = call_v2(
+            &instance,
+            "req-nosock",
+            "operations.commit",
+            json!({"plan_id": "p1", "idempotency_key": "k1", "confirm": true}),
+            Duration::from_secs(2),
+        )
+        .await
+        .err()
+        .expect("missing socket should fail");
+        assert_eq!(missing_err.code, "api_unavailable");
+        assert!(missing_err.not_sent);
+        assert_eq!(
+            map_v2_status(&missing_err.code),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+
+        // 2. Oversized (>1 MiB) reply on operations.commit -> outcome_unknown (HTTP 504, not_sent == false).
+        let sock_path = dir.join("admin.sock");
+        let listener = UnixListener::bind(&sock_path).unwrap();
+        std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let server = tokio::spawn(async move {
+            // Connection A: oversized reply (> 1 MiB)
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            s.read_to_end(&mut req).await.unwrap();
+            let pad = "x".repeat(crate::adapter::MAX_MESSAGE + 16_384);
+            let resp = format!(
+                r#"{{"request_id":"req-big","version":2,"instance_id":"{inst_id}","schema_version":1,"revision":"r1","observed_at":"2026-12-20T00:00:00Z","result":{{"pad":"{pad}"}}}}"#
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+            let _ = s.shutdown().await;
+
+            // Connection B: EOF right after reading commit
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let mut req2 = Vec::new();
+            s2.read_to_end(&mut req2).await.unwrap();
+            drop(s2);
+
+            // Connection C: malformed JSON after reading commit
+            let (mut s3, _) = listener.accept().await.unwrap();
+            let mut req3 = Vec::new();
+            s3.read_to_end(&mut req3).await.unwrap();
+            let _ = s3.write_all(b"{corrupt").await;
+            let _ = s3.shutdown().await;
+        });
+
+        let big_err = call_v2(
+            &instance,
+            "req-big",
+            "operations.commit",
+            json!({"plan_id": "p1", "idempotency_key": "k1", "confirm": true}),
+            Duration::from_secs(3),
+        )
+        .await
+        .err()
+        .expect("oversized commit reply should error");
+        assert_eq!(big_err.code, "outcome_unknown");
+        assert!(!big_err.not_sent);
+        assert_eq!(map_v2_status(&big_err.code), StatusCode::GATEWAY_TIMEOUT);
+
+        let eof_err = call_v2(
+            &instance,
+            "req-eof",
+            "operations.commit",
+            json!({"plan_id": "p2", "idempotency_key": "k2", "confirm": true}),
+            Duration::from_secs(3),
+        )
+        .await
+        .err()
+        .expect("eof commit reply should error");
+        assert_eq!(eof_err.code, "outcome_unknown");
+        assert!(!eof_err.not_sent);
+
+        let bad_json_err = call_v2(
+            &instance,
+            "req-badjson",
+            "operations.commit",
+            json!({"plan_id": "p3", "idempotency_key": "k3", "confirm": true}),
+            Duration::from_secs(3),
+        )
+        .await
+        .err()
+        .expect("malformed json commit reply should error");
+        assert_eq!(bad_json_err.code, "outcome_unknown");
+        assert!(!bad_json_err.not_sent);
+
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,5 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Archive, Play, Radio, RefreshCw, RotateCw, ShieldCheck, Square, Terminal } from 'lucide-react'
+import {
+  DiagnosticsPanel,
+  EventTimeline,
+  type DiagnosticCheck,
+  type TimelineEvent,
+} from '@dashboard-collections/framework/observability'
+import type { SemanticStatus } from '@dashboard-collections/framework/overlays'
 import { api, ApiError, type InstanceSummary, type OperationRecord } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
@@ -27,6 +34,7 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
   const writable = canWrite && instance.write_supported
 
   useEffect(() => {
+    const controller = new AbortController()
     let cancelled = false
     setError('')
     setCerts(null)
@@ -35,15 +43,15 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
     setRevision('')
     const tasks: Promise<void>[] = [
       api
-        .getLifecycle(instance.alias)
+        .getLifecycle(instance.alias, controller.signal)
         .then(res => {
-          if (!cancelled) setLifecycle(res)
+          if (!cancelled && !controller.signal.aborted) setLifecycle(res)
         })
         .catch(() => undefined),
       api
-        .getAudit(instance.alias)
+        .getAudit(instance.alias, controller.signal)
         .then(res => {
-          if (cancelled) return
+          if (cancelled || controller.signal.aborted) return
           setConsoleAudit(res.console_audit ?? [])
           setProductOps(res.product_operations?.items ?? [])
         })
@@ -52,29 +60,31 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
     if (onlineV2) {
       tasks.push(
         api
-          .getCertificates(instance.alias)
+          .getCertificates(instance.alias, controller.signal)
           .then(res => {
-            if (!cancelled) {
+            if (!cancelled && !controller.signal.aborted) {
               setCerts(res.data)
               setRevision(res.revision)
             }
           })
           .catch(err => {
-            if (!cancelled) setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+            if (!cancelled && !controller.signal.aborted) {
+              setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+            }
           }),
         api
-          .getDiagnostics(instance.alias)
+          .getDiagnostics(instance.alias, controller.signal)
           .then(res => {
-            if (!cancelled) setDiagnostics(res.data)
+            if (!cancelled && !controller.signal.aborted) setDiagnostics(res.data)
           })
           .catch(() => undefined),
       )
       if (isOutpost) {
         tasks.push(
           api
-            .getBeacon(instance.alias)
+            .getBeacon(instance.alias, controller.signal)
             .then(res => {
-              if (!cancelled) setBeacon(res.data)
+              if (!cancelled && !controller.signal.aborted) setBeacon(res.data)
             })
             .catch(() => undefined),
         )
@@ -85,12 +95,91 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
     void Promise.all(tasks)
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [instance.alias, onlineV2, isOutpost, refreshTick])
 
   const unitAdapter = lifecycle?.systemd_adapter as Record<string, unknown> | undefined
   const unitSupported = unitAdapter?.adapter_supported === true
   const certRows = (certs?.certificates as Array<Record<string, unknown>> | undefined) ?? []
+  const rawLifecycleReason = typeof unitAdapter?.reason === 'string' ? unitAdapter.reason : undefined
+
+  const diagnosticChecks: DiagnosticCheck[] = useMemo(() => {
+    const checks: DiagnosticCheck[] = []
+    if (unitAdapter) {
+      checks.push({
+        id: 'systemd-unit',
+        label: t.lifecycleTitle,
+        status: unitSupported ? 'healthy' : 'unsupported',
+        statusLabel: unitSupported ? t.active : translateStatus(String(unitAdapter.reason ?? 'unsupported'), t),
+        summary: unitSupported
+          ? String(unitAdapter.unit ?? '')
+          : translateStatus(String(unitAdapter.reason ?? 'unit_not_installed'), t),
+        rawCode: rawLifecycleReason,
+      })
+    }
+    const opJournal = diagnostics?.operation_journal as
+      | { healthy?: boolean; locked?: boolean; reason?: string; message?: string }
+      | undefined
+    if (opJournal) {
+      checks.push({
+        id: 'operation-journal',
+        label: t.journalLockedTitle,
+        status: opJournal.locked ? 'critical' : 'healthy',
+        statusLabel: opJournal.locked ? t.unavailable : t.statusHealthy,
+        summary: opJournal.locked ? t.journalLockedBody : t.statusHealthy,
+        rawCode: opJournal.reason,
+      })
+    }
+    if (diagnostics?.configuration) {
+      checks.push({
+        id: 'config',
+        label: t.diagnosticsTitle,
+        status: diagnostics.configuration === 'valid' ? 'healthy' : 'warning',
+        statusLabel: translateStatus(String(diagnostics.configuration), t),
+        summary: `${instance.product.toUpperCase()} · ${instance.instance_id.slice(0, 12)}`,
+      })
+    }
+    return checks
+  }, [unitAdapter, unitSupported, rawLifecycleReason, diagnostics, instance, t])
+
+  const timelineEvents: TimelineEvent[] = useMemo(() => {
+    const merged: TimelineEvent[] = []
+    for (const op of productOps) {
+      const st: SemanticStatus =
+        op.state === 'succeeded' ? 'healthy' : op.state === 'outcome_unknown' ? 'warning' : 'critical'
+      merged.push({
+        id: `prod-${op.operation_id}`,
+        timestamp: op.updated_at ?? op.created_at ?? '',
+        category: instance.product,
+        title: op.action,
+        actor: op.actor_id,
+        status: st,
+        statusLabel: translateStatus(op.state, t),
+        summary: op.error ? `${op.operation_id} · ${op.error.code}` : op.operation_id,
+      })
+    }
+    consoleAudit.forEach((row, idx) => {
+      const outcome = String(row.outcome ?? 'unknown')
+      const st: SemanticStatus =
+        outcome === 'succeeded' || outcome === 'consumed'
+          ? 'healthy'
+          : outcome === 'outcome_unknown'
+            ? 'warning'
+            : 'critical'
+      merged.push({
+        id: `con-${String(row.request_id ?? idx)}`,
+        timestamp: String(row.timestamp ?? ''),
+        category: t.sourceConsole,
+        title: String(row.action ?? 'operation'),
+        actor: row.actor_id ? String(row.actor_id) : undefined,
+        status: st,
+        statusLabel: translateStatus(outcome, t),
+        summary: String(row.operation_id ?? row.error_code ?? row.request_id ?? ''),
+      })
+    })
+    return merged.sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+  }, [productOps, consoleAudit, instance.product, t])
 
   return (
     <section className="page-section" aria-labelledby="ops-heading">
@@ -290,12 +379,12 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
 
         {/* Diagnostics & Safe Settings-Only Backup */}
         <article className="panel">
-          <h2>{t.diagnosticsTitle}</h2>
-          {diagnostics ? (
-            <pre className="code-block">{JSON.stringify(diagnostics, null, 2)}</pre>
-          ) : (
-            <p className="muted-text">—</p>
-          )}
+          <DiagnosticsPanel
+            title={t.diagnosticsTitle}
+            checks={diagnosticChecks}
+            rawPayload={diagnostics ?? undefined}
+            rawLabel={t.rawDiagnosticsLabel}
+          />
           {writable && (
             <div className="inline-actions">
               <button
@@ -335,66 +424,14 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
       </article>
 
       {/* Audit & Operation History */}
-      <article className="panel">
-        <h2>{t.auditTitle}</h2>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>{t.colTime}</th>
-                <th>{t.colSource}</th>
-                <th>{t.colActor}</th>
-                <th>{t.colAction}</th>
-                <th>{t.colOutcome}</th>
-                <th>{t.colIdError}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {consoleAudit.length === 0 && productOps.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="muted-text">
-                    —
-                  </td>
-                </tr>
-              ) : (
-                <>
-                  {consoleAudit.map((row, idx) => (
-                    <tr key={`c-${idx}`}>
-                      <td><small>{String(row.timestamp ?? '')}</small></td>
-                      <td><span className="pill subtle">{t.sourceConsole}</span></td>
-                      <td><code>{String(row.actor_id ?? '')}</code></td>
-                      <td><code>{String(row.action ?? '')}</code></td>
-                      <td>
-                        <span className={`pill ${row.outcome === 'succeeded' || row.outcome === 'consumed' ? 'good' : 'warn'}`}>
-                          {translateStatus(String(row.outcome ?? ''), t)}
-                        </span>
-                      </td>
-                      <td>
-                        <code>{String(row.operation_id ?? row.error_code ?? row.request_id ?? '')}</code>
-                      </td>
-                    </tr>
-                  ))}
-                  {productOps.map(op => (
-                    <tr key={`p-${op.operation_id}`}>
-                      <td><small>{op.updated_at ?? op.created_at ?? ''}</small></td>
-                      <td><span className="pill subtle">{instance.product}</span></td>
-                      <td><code>{op.actor_id ?? ''}</code></td>
-                      <td><code>{op.action}</code></td>
-                      <td>
-                        <span className={`pill ${op.state === 'succeeded' ? 'good' : 'warn'}`}>{translateStatus(op.state, t)}</span>
-                      </td>
-                      <td>
-                        <code>{op.operation_id}</code>
-                        {op.error && <small className="mono-sub">{op.error.code}</small>}
-                      </td>
-                    </tr>
-                  ))}
-                </>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </article>
+      <div data-testid="audit-timeline-section">
+        <EventTimeline
+          title={t.auditTitle}
+          events={timelineEvents}
+          emptyTitle={t.statusEmpty}
+          filterPlaceholder={t.searchPlaceholder}
+        />
+      </div>
     </section>
   )
 }

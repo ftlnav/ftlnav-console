@@ -345,6 +345,40 @@ const en = {
   widgetRecentEvents: 'Recent Audit Events',
   widgetActionAlerts: 'Attention Alerts',
   widgetResourceTelemetry: 'Resource Telemetry',
+  // 008A UX, truth states, motion, Flight HUD, federation graph & journal lock
+  telemetryPending008B: 'Live rate & traffic telemetry will be delivered in 008B',
+  statusHealthy: 'Healthy',
+  statusPartial: 'Partial',
+  statusStale: 'Stale',
+  statusUnsupported: 'Unsupported',
+  statusPermissionDenied: 'Permission denied',
+  statusEmpty: 'Empty',
+  statusUnitNotInstalled: 'User systemd unit not installed (manage via controlled CLI)',
+  statusSystemdUnavailable: 'User systemd bus unavailable',
+  journalLockedTitle: 'Operation Journal Write-Locked (Fail-Closed)',
+  journalLockedBody: 'This instance detected a corrupt, unreadable, or missing operation journal and locked mutations to preserve idempotency. Read-only inspection remains available; run native CLI recovery before mutating state.',
+  commitNotSentNotice: 'Request was NOT sent (local socket unavailable). No state mutation was triggered.',
+  motionLabel: 'Motion & Animations',
+  motionSystem: 'Follow system',
+  motionOff: 'Off (reduced)',
+  motionStandard: 'Standard',
+  sidebarCollapse: 'Collapse sidebar',
+  sidebarExpand: 'Expand sidebar',
+  fedGraphTitle: 'Federation Control-Plane Graph',
+  fedGraphNotice: 'Static control-plane relationship view (remote peers are read-only observed; live traffic flows arrive in 008B).',
+  fedGraphListToggle: 'Table view',
+  fedGraphCanvasToggle: 'Graph view',
+  fedRemoteReadOnly: 'Observed remote peer (read-only)',
+  hudDeckTitle: 'Flight Operations Telemetry Deck',
+  hudTopologyTitle: 'Control-Plane Topology',
+  hudReadinessLabel: 'Instance Readiness',
+  hudEventsTitle: 'Sanitized Operation Stream',
+  rawDiagnosticsLabel: 'Raw diagnostics',
+  sectionUnavailable: 'Section data unavailable (read failed — not zero)',
+  readBackBtn: 'Read Back Live State',
+  highRiskLabel: 'High-risk operation — double check target and impact before committing.',
+  outcomeUnknownTitle: 'Commit Sent — Outcome Unknown (504)',
+  outcomeUnknownBody: 'The commit request was sent to the instance, but the reply was lost, timed out, or exceeded transport limits. Do NOT blindly retry; read back live operations and state first.',
 } as const
 
 const zhCN: Record<keyof typeof en, string> = {
@@ -685,6 +719,40 @@ const zhCN: Record<keyof typeof en, string> = {
   widgetRecentEvents: '最近脱敏审计',
   widgetActionAlerts: '需处理告警',
   widgetResourceTelemetry: '内存与资源占用',
+  // 008A UX, truth states, motion, Flight HUD, federation graph & journal lock
+  telemetryPending008B: '实时速率与累计流量遥测将在 008B 提供',
+  statusHealthy: '正常',
+  statusPartial: '部分可用',
+  statusStale: '数据陈旧',
+  statusUnsupported: '不支持',
+  statusPermissionDenied: '权限不足',
+  statusEmpty: '暂无数据',
+  statusUnitNotInstalled: '未安装用户级 systemd 服务单元（请使用受控 CLI 管理）',
+  statusSystemdUnavailable: '用户级 systemd 总线不可用',
+  journalLockedTitle: '操作日志已进入写锁保护（Fail-Closed）',
+  journalLockedBody: '实例检测到操作日志损坏、不可读或异常缺失，已自动锁定所有写入以防幂等性破坏。只读观测仍可用；请按原生 CLI 流程核验并恢复后再执行写入。',
+  commitNotSentNotice: '提交请求未发出（无法连接到本机管理套接字），未触发任何状态变更。',
+  motionLabel: '动效与过渡',
+  motionSystem: '跟随系统',
+  motionOff: '关闭动效',
+  motionStandard: '标准动效',
+  sidebarCollapse: '折叠侧栏',
+  sidebarExpand: '展开侧栏',
+  fedGraphTitle: '联邦控制面关系图',
+  fedGraphNotice: '静态控制面关系视图（远端对等节点为只读观测；实时流量流向将在 008B 提供）。',
+  fedGraphListToggle: '列表视图',
+  fedGraphCanvasToggle: '关系图视图',
+  fedRemoteReadOnly: '远端对等节点（只读观测）',
+  hudDeckTitle: '飞行平视仪 · 态势总览',
+  hudTopologyTitle: '控制面拓扑',
+  hudReadinessLabel: '实例就绪度',
+  hudEventsTitle: '脱敏事件流',
+  rawDiagnosticsLabel: '原始诊断信息',
+  sectionUnavailable: '该区块读取失败（不可用，不以 0 代替）',
+  readBackBtn: '读回真实状态',
+  highRiskLabel: '高风险操作 —— 提交前请仔细核对影响对象与范围。',
+  outcomeUnknownTitle: '提交已发出但结果未知（504）',
+  outcomeUnknownBody: '提交请求已发往本机实例，但响应中断、超时或超过传输上限。请勿盲目重试，请先点击下方按钮读回最新操作记录与实例状态。',
 }
 
 export type ConsoleMessages = Readonly<Record<keyof typeof en, string>>
@@ -745,6 +813,22 @@ export function translateStatus(raw: string, t: ConsoleMessages): string {
       return t.unavailable
     case 'unknown':
       return t.unknown
+    case 'unit_not_installed':
+      return t.statusUnitNotInstalled
+    case 'systemd_unavailable':
+      return t.statusSystemdUnavailable
+    case 'healthy':
+      return t.statusHealthy
+    case 'partial':
+      return t.statusPartial
+    case 'stale':
+      return t.statusStale
+    case 'unsupported':
+      return t.statusUnsupported
+    case 'permission_denied':
+      return t.statusPermissionDenied
+    case 'empty':
+      return t.statusEmpty
     default:
       return raw
   }

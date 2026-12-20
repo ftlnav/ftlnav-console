@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Check, Link, Plus, ShieldOff, XCircle } from 'lucide-react'
+import { GraphView, type GraphEdge, type GraphNode } from '@dashboard-collections/framework/graph'
+import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
 import { api, ApiError, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
@@ -7,16 +9,18 @@ import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 interface Props {
   instance: InstanceSummary
   canWrite: boolean
+  effectiveMotion?: 'off' | 'standard'
   refreshTick: number
   t: ConsoleMessages
   onPlan: (req: PendingOperationRequest) => void
 }
 
-export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: Props) {
+export function FederationView({ instance, canWrite, effectiveMotion = 'standard', refreshTick, t, onPlan }: Props) {
   const [pairs, setPairs] = useState<Record<string, unknown>[]>([])
   const [invitations, setInvitations] = useState<Record<string, unknown>[]>([])
   const [grants, setGrants] = useState<Record<string, unknown>[]>([])
   const [localEndpoints, setLocalEndpoints] = useState<Record<string, unknown>[]>([])
+  const [selectedPairKey, setSelectedPairKey] = useState<string | null>(null)
   const [revision, setRevision] = useState('')
   const [error, setError] = useState('')
 
@@ -37,15 +41,16 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
 
   useEffect(() => {
     if (instance.state !== 'online') return
+    const controller = new AbortController()
     let cancelled = false
     setError('')
     void Promise.all([
-      api.getFederationPairs(instance.alias),
-      api.getFederationGrants(instance.alias),
-      api.getEndpoints(instance.alias),
+      api.getFederationPairs(instance.alias, controller.signal),
+      api.getFederationGrants(instance.alias, controller.signal),
+      api.getEndpoints(instance.alias, controller.signal),
     ])
       .then(([p, g, e]) => {
-        if (cancelled) return
+        if (cancelled || controller.signal.aborted) return
         setPairs(p.data.items ?? [])
         setInvitations(p.data.invitations ?? [])
         setGrants(g.data.items ?? [])
@@ -53,12 +58,58 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
         setRevision(p.revision)
       })
       .catch(err => {
-        if (!cancelled) setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+        if (!cancelled && !controller.signal.aborted) {
+          setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+        }
       })
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [instance.alias, instance.state, refreshTick])
+
+  const { fedNodes, fedEdges } = useMemo(() => {
+    const nodes: GraphNode[] = [
+      {
+        id: `local-${instance.alias}`,
+        label: instance.name ?? instance.alias,
+        kind: instance.product.toUpperCase(),
+        status: instance.state === 'online' ? 'healthy' : 'warning',
+        subtitle: instance.instance_id.slice(0, 12),
+        badge: t.authorityLocal,
+      },
+    ]
+    const edges: GraphEdge[] = []
+    for (const p of pairs) {
+      const id = String(isHub ? p.pair_id : p.local_id)
+      const peerId = String(isHub ? p.outpost_id : p.hub_id)
+      const status = String(p.status ?? 'unknown')
+      const semantic: SemanticStatus =
+        status === 'active' ? 'healthy' : status === 'pending' ? 'warning' : 'critical'
+      const grant = p.grant as Record<string, unknown> | null | undefined
+      const epCount = grant && Array.isArray(grant.allowed_endpoint_ids) ? grant.allowed_endpoint_ids.length : 0
+      nodes.push({
+        id: `pair-${id}`,
+        label: `${isHub ? 'Outpost' : 'Hub'} ${peerId.slice(0, 10)}`,
+        kind: isHub ? 'OUTPOST' : 'HUB',
+        status: semantic,
+        statusLabel: translateStatus(status, t),
+        subtitle: t.fedRemoteReadOnly,
+        badge: t.authorityRemote,
+      })
+      edges.push({
+        id: `edge-${id}`,
+        from: isHub ? `local-${instance.alias}` : `pair-${id}`,
+        to: isHub ? `pair-${id}` : `local-${instance.alias}`,
+        directed: true,
+        kind: 'control',
+        status: semantic,
+        label: grant ? `${epCount} ep · q=${String(grant.max_authorizations ?? '—')}` : translateStatus(status, t),
+        flow: 0,
+      })
+    }
+    return { fedNodes: nodes, fedEdges: edges }
+  }, [instance, pairs, isHub, t])
 
   return (
     <section className="page-section" aria-labelledby="fed-heading">
@@ -95,6 +146,30 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
         </div>
       )}
 
+      {/* Static Control-Plane Federation Graph synced with Pairs Table */}
+      <div data-testid="federation-graph-section">
+        <GraphView
+          title={t.fedGraphTitle}
+          nodes={fedNodes}
+          edges={fedEdges}
+          selectedNodeId={selectedPairKey ? `pair-${selectedPairKey}` : null}
+          onSelectNode={node => {
+            if (node.id.startsWith('pair-')) {
+              setSelectedPairKey(node.id.slice('pair-'.length))
+            }
+          }}
+          motion={effectiveMotion}
+          notice={t.fedGraphNotice}
+          listToggleLabel={t.fedGraphListToggle}
+          graphToggleLabel={t.fedGraphCanvasToggle}
+          legend={[
+            { label: `${t.active} Grant`, kind: 'dashed', status: 'healthy' },
+            { label: t.statusPending, kind: 'dashed', status: 'warning' },
+            { label: t.revoked, kind: 'dashed', status: 'critical' },
+          ]}
+        />
+      </div>
+
       {/* Three-object Federation Pairs table */}
       <article className="panel">
         <h2>
@@ -126,7 +201,11 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
                   const status = String(p.status ?? 'unknown')
                   const grant = p.grant as Record<string, unknown> | null | undefined
                   return (
-                    <tr key={id || idx}>
+                    <tr
+                      key={id || idx}
+                      className={selectedPairKey === id ? 'dc-row-selected' : 'dc-row-clickable'}
+                      onClick={() => setSelectedPairKey(id)}
+                    >
                       <td>
                         <code>{id.slice(0, 12)}</code>
                         {!isHub && Boolean(p.pair_id) && (
@@ -138,11 +217,12 @@ export function FederationView({ instance, canWrite, refreshTick, t, onPlan }: P
                         {Boolean(p.origin) && <small className="mono-sub">{String(p.origin)}</small>}
                       </td>
                       <td>
-                        <span className={`pill ${status === 'active' ? 'good' : status === 'pending' ? 'warn' : 'danger'}`}>
-                          {translateStatus(status, t)}
-                        </span>
+                        <StatusBadge
+                          status={status === 'active' ? 'healthy' : status === 'pending' ? 'warning' : 'critical'}
+                          label={translateStatus(status, t)}
+                        />
                         {status === 'revoked' && !p.revocation_confirmed && (
-                          <span className="pill warn">{t.statusPending}</span>
+                          <StatusBadge status="warning" label={t.statusPending} />
                         )}
                       </td>
                       <td>

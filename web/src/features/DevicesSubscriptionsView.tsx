@@ -51,16 +51,17 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
 
   useEffect(() => {
     if (instance.state !== 'online') return
+    const controller = new AbortController()
     let cancelled = false
     setError('')
     void Promise.all([
-      api.getUsers(instance.alias, search || undefined),
-      api.getDevices(instance.alias, search || undefined),
-      api.getSubscriptions(instance.alias, search || undefined),
-      api.getEndpoints(instance.alias),
+      api.getUsers(instance.alias, search || undefined, controller.signal),
+      api.getDevices(instance.alias, search || undefined, controller.signal),
+      api.getSubscriptions(instance.alias, search || undefined, controller.signal),
+      api.getEndpoints(instance.alias, controller.signal),
     ])
       .then(([u, d, s, e]) => {
-        if (cancelled) return
+        if (cancelled || controller.signal.aborted) return
         setUsers(u.data.items ?? [])
         setDevices(d.data.items ?? [])
         setSubs(s.data.items ?? [])
@@ -68,10 +69,13 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
         setRevision(s.revision || u.revision)
       })
       .catch(err => {
-        if (!cancelled) setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+        if (!cancelled && !controller.signal.aborted) {
+          setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+        }
       })
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [instance.alias, instance.state, search, refreshTick])
 

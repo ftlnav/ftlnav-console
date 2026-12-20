@@ -1,6 +1,7 @@
 import QRCode from 'qrcode'
-import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Copy, Download, Eye, RefreshCw, ShieldAlert, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Copy, Download, Eye, RefreshCw, ShieldAlert } from 'lucide-react'
+import { Modal, StatusBadge } from '@dashboard-collections/framework/overlays'
 import {
   api,
   ApiError,
@@ -29,14 +30,15 @@ interface Props {
 }
 
 export function OperationModal({ request, t, onClose, onCommitted, onRefreshState }: Props) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
   const [phase, setPhase] = useState<'planning' | 'preview' | 'committing' | 'done' | 'error'>('planning')
   const [plan, setPlan] = useState<OperationPlan | null>(null)
   const [idempotencyKey, setIdempotencyKey] = useState('')
   const [confirmed, setConfirmed] = useState(false)
+  const [errorCode, setErrorCode] = useState('')
   const [errorText, setErrorText] = useState('')
   const [isConflict, setIsConflict] = useState(false)
   const [isOutcomeUnknown, setIsOutcomeUnknown] = useState(false)
+  const [isNotSent, setIsNotSent] = useState(false)
   const [readingBack, setReadingBack] = useState(false)
   const [readBackNote, setReadBackNote] = useState('')
   const [operation, setOperation] = useState<OperationRecord | null>(null)
@@ -46,16 +48,16 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
   const [copiedField, setCopiedField] = useState('')
 
   useEffect(() => {
-    const dialog = dialogRef.current
-    if (!request || !dialog) return
-    if (!dialog.open) dialog.showModal()
+    if (!request) return
     let cancelled = false
     setPhase('planning')
     setPlan(null)
     setConfirmed(false)
+    setErrorCode('')
     setErrorText('')
     setIsConflict(false)
     setIsOutcomeUnknown(false)
+    setIsNotSent(false)
     setReadingBack(false)
     setReadBackNote('')
     setOperation(null)
@@ -82,7 +84,9 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
         if (cancelled) return
         if (err instanceof ApiError) {
           setIsConflict(err.code === 'revision_conflict')
-          setErrorText(`${err.code}: ${err.message}`)
+          setIsNotSent(err.notSent)
+          setErrorCode(err.code)
+          setErrorText(err.message)
         } else {
           setErrorText(String(err))
         }
@@ -116,16 +120,17 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
   const handleClose = () => {
     setDelivery(null)
     setQrDataUrl('')
-    dialogRef.current?.close()
     onClose()
   }
 
   const handleCommit = async () => {
     if (!plan || !confirmed || phase === 'committing') return
     setPhase('committing')
+    setErrorCode('')
     setErrorText('')
     setIsConflict(false)
     setIsOutcomeUnknown(false)
+    setIsNotSent(false)
     setReadBackNote('')
     try {
       const res = await api.commitOperation(request.alias, plan.plan_id, {
@@ -143,10 +148,12 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
     } catch (err) {
       if (err instanceof ApiError) {
         setIsConflict(err.code === 'revision_conflict' || err.code === 'plan_expired')
+        setIsNotSent(err.notSent)
         setIsOutcomeUnknown(
-          err.code === 'outcome_unknown' || err.code === 'timeout' || err.status === 504,
+          !err.notSent && (err.code === 'outcome_unknown' || err.code === 'timeout' || err.status === 504),
         )
-        setErrorText(`${err.code}: ${err.message}`)
+        setErrorCode(err.code)
+        setErrorText(err.message)
       } else {
         setIsOutcomeUnknown(true)
         setErrorText(String(err))
@@ -201,337 +208,237 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
               })
             : ''
       if (qrSource) {
-        const dataUrl = await QRCode.toDataURL(qrSource, {
-          errorCorrectionLevel: 'M',
-          margin: 2,
-          width: 220,
-        })
+        const dataUrl = await QRCode.toDataURL(qrSource, { width: 220, margin: 1 })
         setQrDataUrl(dataUrl)
       }
     } catch (err) {
       setErrorText(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
-      setDeliveryCleared(true)
+      setPhase('error')
     }
   }
 
-  const copyText = async (label: string, value: string) => {
+  const handleCopy = async (label: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value)
       setCopiedField(label)
-      window.setTimeout(() => setCopiedField(''), 2000)
+      window.setTimeout(() => setCopiedField(''), 1800)
     } catch {
-      // Clipboard may require focus; value remains selectable in readonly field.
+      // Clipboard unavailable in some sandboxed contexts.
     }
   }
 
-  const downloadYaml = (yaml: string, subId: string) => {
+  const handleDownloadYaml = (yaml: string) => {
     const blob = new Blob([yaml], { type: 'application/yaml;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `ftlnav-subscription-${subId.slice(0, 8)}.yaml`
+    a.download = `ftlnav-subscription-${operation?.operation_id ?? 'export'}.yaml`
     a.click()
     URL.revokeObjectURL(url)
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="console-dialog"
-      aria-labelledby="op-dialog-title"
-      onCancel={event => {
-        event.preventDefault()
-        handleClose()
-      }}
-    >
-      <div className="dialog-frame">
-        <header className="dialog-header">
-          <h2 id="op-dialog-title">{request.title}</h2>
-          <button type="button" className="icon-btn" aria-label={t.close} onClick={handleClose}>
-            <X size={16} />
-          </button>
-        </header>
-
-        <div className="dialog-body">
-          {phase === 'planning' && <p role="status">{t.planning}</p>}
-
-          {phase === 'error' && (
-            <div
-              className={`alert-box ${isOutcomeUnknown ? 'warn' : 'danger'}`}
-              role="alert"
-              data-testid={isOutcomeUnknown ? 'outcome-unknown-alert' : 'operation-error-alert'}
-            >
-              {isOutcomeUnknown ? <AlertTriangle size={18} /> : <ShieldAlert size={18} />}
-              <div>
-                <strong>{errorText}</strong>
-                {isConflict && <p>{t.conflictRetry}</p>}
-                {isOutcomeUnknown && <p>{t.outcomeUnknownBanner}</p>}
-                {readBackNote && <p className="muted-text">{readBackNote}</p>}
-                {isOutcomeUnknown && (
-                  <div className="inline-actions">
-                    <button
-                      type="button"
-                      className="btn small"
-                      data-testid="readback-state-btn"
-                      disabled={readingBack}
-                      onClick={() => void handleReadBack()}
-                    >
-                      <RefreshCw size={13} className={readingBack ? 'spin' : ''} />{' '}
-                      {readingBack ? t.readingBackState : t.readBackState}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {plan && (phase === 'preview' || phase === 'committing') && (
-            <div className="plan-preview">
-              <div className="kv-grid">
-                <div>
-                  <span>{t.impactSummary}</span>
-                  <strong>{plan.impact.summary}</strong>
-                </div>
-                <div>
-                  <span>{t.affectedObjects}</span>
-                  <code>{plan.impact.affected_objects.join(', ') || '—'}</code>
-                </div>
-                <div>
-                  <span>{t.affectsConnections}</span>
-                  <strong>{plan.impact.affects_connections ? t.yes : t.no}</strong>
-                </div>
-                <div>
-                  <span>{t.requiresRestart}</span>
-                  <strong>{plan.impact.requires_restart ? t.yes : t.no}</strong>
-                </div>
-                <div>
-                  <span>{t.revision}</span>
-                  <code>{plan.expected_revision}</code>
-                </div>
-              </div>
-
-              {plan.impact.warnings.length > 0 && (
-                <div className="alert-box warn" role="note">
-                  <AlertTriangle size={18} />
-                  <ul>
-                    {plan.impact.warnings.map((w, idx) => (
-                      <li key={idx}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <pre className="code-block">{JSON.stringify(plan.impact.diff, null, 2)}</pre>
-
-              <label className="confirm-check">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  disabled={phase === 'committing'}
-                  onChange={e => setConfirmed(e.target.checked)}
-                />
-                <span>{t.confirmCheck}</span>
-              </label>
-            </div>
-          )}
-
-          {phase === 'done' && operation && (
-            <div className="operation-result">
-              <div
-                className={`alert-box ${
-                  operation.state === 'succeeded'
-                    ? 'good'
-                    : operation.state === 'outcome_unknown' || operation.state === 'running'
-                      ? 'warn'
-                      : 'danger'
-                }`}
-                role="status"
-                data-testid={
-                  operation.state === 'outcome_unknown' ? 'outcome-unknown-result' : 'operation-done-result'
-                }
-              >
-                {operation.state === 'succeeded' ? (
-                  <CheckCircle2 size={18} />
-                ) : operation.state === 'outcome_unknown' || operation.state === 'running' ? (
-                  <AlertTriangle size={18} />
-                ) : (
-                  <ShieldAlert size={18} />
-                )}
-                <div>
-                  <strong>
-                    {operation.action} · {translateStatus(operation.state, t)}
-                  </strong>
-                  <p>
-                    {t.operationIdLabel}: <code>{operation.operation_id}</code>
-                  </p>
-                  {(operation.state === 'outcome_unknown' || operation.state === 'running') && (
-                    <p>{t.outcomeUnknownBanner}</p>
-                  )}
-                  {operation.error && (
-                    <p>
-                      {operation.error.code}: {operation.error.message}
-                    </p>
-                  )}
-                  {readBackNote && <p className="muted-text">{readBackNote}</p>}
-                  {(operation.state === 'outcome_unknown' || operation.state === 'running') && (
-                    <div className="inline-actions">
-                      <button
-                        type="button"
-                        className="btn small"
-                        data-testid="readback-state-btn"
-                        disabled={readingBack}
-                        onClick={() => void handleReadBack()}
-                      >
-                        <RefreshCw size={13} className={readingBack ? 'spin' : ''} />{' '}
-                        {readingBack ? t.readingBackState : t.readBackState}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {operation.summary && (
-                <pre className="code-block">{JSON.stringify(operation.summary, null, 2)}</pre>
-              )}
-
-              {operation.has_delivery && !delivery && !deliveryCleared && (
-                <div className="delivery-cta">
-                  <button
-                    type="button"
-                    className="btn primary"
-                    data-testid="reveal-delivery-btn"
-                    onClick={() => void handleRevealDelivery()}
-                  >
-                    <Eye size={15} /> {t.revealDelivery}
-                  </button>
-                </div>
-              )}
-
-              {deliveryCleared && (
-                <div className="alert-box warn" role="status">
-                  <AlertTriangle size={16} />
-                  <p>{t.deliveryCleared}</p>
-                </div>
-              )}
-
-              {delivery && (
-                <section className="delivery-box" aria-label={t.deliveryTitle}>
-                  <h3>{t.deliveryTitle}</h3>
-                  <p className="muted-text">{delivery.notice}</p>
-
-                  {typeof delivery.content.url === 'string' && (
-                    <div className="secret-row">
-                      <label>
-                        <span>{t.deliverySubUrlLabel}</span>
-                        <input
-                          type="text"
-                          readOnly
-                          value={delivery.content.url}
-                          data-testid="delivery-url-input"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void copyText('url', String(delivery.content.url))}
-                      >
-                        <Copy size={14} /> {copiedField === 'url' ? t.copied : t.copy}
-                      </button>
-                    </div>
-                  )}
-
-                  {typeof delivery.content.invitation === 'string' && (
-                    <div className="secret-row">
-                      <label>
-                        <span>{t.inviteToken}</span>
-                        <input
-                          type="text"
-                          readOnly
-                          value={delivery.content.invitation}
-                          data-testid="delivery-invite-input"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => void copyText('invite', String(delivery.content.invitation))}
-                      >
-                        <Copy size={14} /> {copiedField === 'invite' ? t.copied : t.copy}
-                      </button>
-                    </div>
-                  )}
-
-                  {typeof delivery.content.yaml === 'string' && (
-                    <div className="yaml-delivery">
-                      <p className="muted-text">{t.deliveryYamlNotice}</p>
-                      <div className="inline-actions">
-                        <button
-                          type="button"
-                          className="btn"
-                          onClick={() => void copyText('yaml', String(delivery.content.yaml))}
-                        >
-                          <Copy size={14} /> {copiedField === 'yaml' ? t.copied : t.copy}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn primary"
-                          onClick={() =>
-                            downloadYaml(
-                              String(delivery.content.yaml),
-                              String(delivery.content.subscription_id ?? 'export'),
-                            )
-                          }
-                        >
-                          <Download size={14} /> {t.downloadYaml}
-                        </button>
-                      </div>
-                      <pre className="code-block yaml-preview">
-                        {String(delivery.content.yaml).slice(0, 1200)}
-                      </pre>
-                    </div>
-                  )}
-
-                  {qrDataUrl && (
-                    <div className="qr-panel">
-                      <img
-                        src={qrDataUrl}
-                        alt={t.localQrAlt}
-                        width={220}
-                        height={220}
-                        data-testid="delivery-qr-img"
-                      />
-                      <p className="muted-text">{t.deliveryQrNotice}</p>
-                    </div>
-                  )}
-                </section>
-              )}
-            </div>
-          )}
-        </div>
-
-        <footer className="dialog-footer">
-          {phase === 'preview' || phase === 'committing' ? (
+    <Modal
+      open={Boolean(request)}
+      title={request.title}
+      subtitle={`${request.alias} · ${request.action}`}
+      onClose={phase === 'committing' ? undefined : handleClose}
+      closeOnEscape={phase !== 'committing'}
+      closeOnBackdrop={phase !== 'committing'}
+      closeLabel={t.close}
+      size="md"
+      footer={
+        <>
+          {phase === 'preview' && plan && (
             <>
-              <button type="button" className="btn" onClick={handleClose} disabled={phase === 'committing'}>
+              <button type="button" className="btn" onClick={handleClose}>
                 {t.cancel}
               </button>
               <button
                 type="button"
-                className="btn primary"
-                data-testid="confirm-commit-btn"
-                disabled={!confirmed || phase === 'committing'}
+                className={`btn ${plan.high_risk ? 'danger' : 'primary'}`}
+                disabled={!confirmed}
                 onClick={() => void handleCommit()}
+                data-testid="operation-commit-btn"
               >
-                {phase === 'committing' ? t.committing : t.confirm}
+                {t.confirm}
               </button>
             </>
-          ) : (
-            <button type="button" className="btn primary" onClick={handleClose}>
-              {t.close}
-            </button>
           )}
-        </footer>
+          {(phase === 'error' || phase === 'done') && (
+            <>
+              {isOutcomeUnknown && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={readingBack}
+                  onClick={() => void handleReadBack()}
+                  data-testid="operation-readback-btn"
+                >
+                  <RefreshCw size={14} className={readingBack ? 'spin' : ''} /> {t.readBackBtn}
+                </button>
+              )}
+              <button type="button" className="btn" onClick={handleClose} data-testid="operation-close-btn">
+                {t.close}
+              </button>
+            </>
+          )}
+        </>
+      }
+    >
+      <div className="operation-modal-body" data-testid="operation-modal">
+        {phase === 'planning' && <p role="status">{t.planning}</p>}
+
+        {phase === 'committing' && <p role="status">{t.committing}</p>}
+
+        {phase === 'preview' && plan && (
+          <div className="plan-preview">
+            {plan.high_risk && (
+              <div className="alert-box danger" role="alert">
+                <ShieldAlert size={16} /> <strong>{t.highRiskLabel}</strong>
+              </div>
+            )}
+            <dl className="kv-list">
+              <div><dt>{t.impactSummary}</dt><dd>{plan.impact.summary}</dd></div>
+              <div><dt>{t.affectedObjects}</dt><dd>{plan.impact.affected_objects.join(', ') || '—'}</dd></div>
+              <div><dt>{t.affectsConnections}</dt><dd>{plan.impact.affects_connections ? t.yes : t.no}</dd></div>
+              <div><dt>{t.requiresRestart}</dt><dd>{plan.impact.requires_restart ? t.yes : t.no}</dd></div>
+              <div><dt>{t.revision}</dt><dd><code>{plan.expected_revision}</code></dd></div>
+            </dl>
+            {plan.impact.warnings.length > 0 && (
+              <div className="alert-box warn">
+                <AlertTriangle size={15} />
+                <ul>
+                  {plan.impact.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                </ul>
+              </div>
+            )}
+            <label className="confirm-checkbox">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                onChange={e => setConfirmed(e.target.checked)}
+                data-testid="operation-confirm-checkbox"
+              />
+              <span>{t.confirmCheck}</span>
+            </label>
+          </div>
+        )}
+
+        {phase === 'error' && (
+          <div className="operation-error" data-testid="operation-error">
+            {isOutcomeUnknown ? (
+              <div className="alert-box warn" role="alert" data-testid="outcome-unknown-banner">
+                <AlertTriangle size={16} />
+                <div>
+                  <strong>{t.outcomeUnknownTitle}</strong>
+                  <p>{t.outcomeUnknownBody}</p>
+                </div>
+              </div>
+            ) : isNotSent ? (
+              <div className="alert-box danger" role="alert" data-testid="commit-not-sent-banner">
+                <ShieldAlert size={16} />
+                <div>
+                  <strong>{t.commitNotSentNotice}</strong>
+                  <p>{errorText}</p>
+                </div>
+              </div>
+            ) : (
+              <div className="alert-box danger" role="alert">
+                <p>{isConflict ? t.conflictRetry : errorText}</p>
+              </div>
+            )}
+            {errorCode && (
+              <details className="dc-raw-disclosure">
+                <summary>{t.rawDiagnosticsLabel}</summary>
+                <code>{errorCode}: {errorText}</code>
+              </details>
+            )}
+            {readBackNote && <p className="muted-text" data-testid="readback-note">{readBackNote}</p>}
+          </div>
+        )}
+
+        {phase === 'done' && operation && (
+          <div className="operation-done" data-testid="operation-done">
+            <div className="inline-actions">
+              <CheckCircle2 size={18} />
+              <StatusBadge
+                status={
+                  operation.state === 'succeeded'
+                    ? 'healthy'
+                    : operation.state === 'outcome_unknown'
+                      ? 'warning'
+                      : 'critical'
+                }
+                label={translateStatus(operation.state, t)}
+              />
+              <code>{operation.operation_id}</code>
+            </div>
+            {readBackNote && <p className="muted-text" data-testid="readback-note">{readBackNote}</p>}
+            {operation.has_delivery && !delivery && !deliveryCleared && (
+              <div className="delivery-cta">
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => void handleRevealDelivery()}
+                  data-testid="reveal-delivery-btn"
+                >
+                  <Eye size={14} /> {t.revealDelivery}
+                </button>
+              </div>
+            )}
+            {deliveryCleared && <p className="muted-text">{t.deliveryCleared}</p>}
+            {delivery && (
+              <div className="delivery-secret-box" data-testid="delivery-secret-box">
+                <h3>{t.deliveryTitle}</h3>
+                <p className="muted-text">{delivery.notice}</p>
+                {typeof delivery.content.url === 'string' && (
+                  <div className="secret-row">
+                    <code>{delivery.content.url}</code>
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => void handleCopy('url', String(delivery.content.url))}
+                    >
+                      <Copy size={13} /> {copiedField === 'url' ? t.copied : t.copy}
+                    </button>
+                  </div>
+                )}
+                {typeof delivery.content.invitation === 'string' && (
+                  <div className="secret-row">
+                    <code>{delivery.content.invitation}</code>
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => void handleCopy('invitation', String(delivery.content.invitation))}
+                    >
+                      <Copy size={13} /> {copiedField === 'invitation' ? t.copied : t.copy}
+                    </button>
+                  </div>
+                )}
+                {typeof delivery.content.yaml === 'string' && (
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      onClick={() => handleDownloadYaml(String(delivery.content.yaml))}
+                    >
+                      <Download size={13} /> {t.downloadYaml}
+                    </button>
+                    <p className="muted-text">{t.deliveryYamlNotice}</p>
+                  </div>
+                )}
+                {qrDataUrl && (
+                  <div className="qr-box">
+                    <img src={qrDataUrl} alt="Subscription QR" width={180} height={180} />
+                    <p className="muted-text">{t.deliveryQrNotice}</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
-    </dialog>
+    </Modal>
   )
 }

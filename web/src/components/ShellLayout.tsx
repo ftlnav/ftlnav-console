@@ -2,18 +2,19 @@ import {
   Activity,
   Compass,
   Globe,
-  Layers,
   LogOut,
-  Menu,
   Network,
   RefreshCw,
   Server,
   Settings,
   Shield,
   Users,
-  X,
 } from 'lucide-react'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
+import { AppShell, type ShellNavItem } from '@dashboard-collections/framework/shell'
+import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
+import { HudReticle } from '@dashboard-collections/framework/hud'
+import type { SkinShellKind } from '@dashboard-collections/framework/motion'
 import type { InstanceSummary, SkinManifest } from '../api/client.ts'
 import type { ConsoleMessages } from '../i18n/messages.ts'
 import { BUILTIN_SKINS } from '../skins/registry.ts'
@@ -36,9 +37,11 @@ export interface NavItem {
 interface Props {
   skin: SkinManifest
   themeStyle: CSSProperties
-  appearanceMode: string
-  density: string
-  reducedMotion: boolean
+  appearanceMode: 'light' | 'dark' | 'oled'
+  density: 'comfortable' | 'compact' | 'dense'
+  effectiveMotion: 'off' | 'standard'
+  sidebarCollapsed: boolean
+  onSidebarCollapsedChange: (collapsed: boolean) => void
   locale: 'zh-CN' | 'en'
   deploymentMode: 'hub_only' | 'outpost_only' | 'combined' | 'empty'
   instances: InstanceSummary[]
@@ -47,6 +50,8 @@ interface Props {
   activeTab: NavTab
   navItems: NavItem[]
   stale: boolean
+  journalLocked: boolean
+  journalLockReason?: string
   canWrite: boolean
   refreshing: boolean
   t: ConsoleMessages
@@ -97,12 +102,40 @@ export function stateBadgeLabel(state: InstanceSummary['state'] | undefined, t: 
   }
 }
 
+export function instanceSemanticStatus(state: InstanceSummary['state'] | undefined): SemanticStatus {
+  switch (state) {
+    case 'online':
+      return 'healthy'
+    case 'online_v1_readonly':
+      return 'warning'
+    case 'stopped':
+    case 'unreachable':
+      return 'unavailable'
+    case 'not_supported':
+      return 'unsupported'
+    case 'permission_denied':
+    case 'wrong_instance':
+      return 'permission-denied'
+    default:
+      return 'unknown'
+  }
+}
+
+function mapSkinShell(shell: SkinManifest['shell']): SkinShellKind {
+  if (shell === 'flight-hud') return 'hud'
+  if (shell === 'sidebar') return 'sidebar'
+  if (shell === 'minimal') return 'minimal'
+  return 'topbar'
+}
+
 export function ShellLayout({
   skin,
   themeStyle,
   appearanceMode,
   density,
-  reducedMotion,
+  effectiveMotion,
+  sidebarCollapsed,
+  onSidebarCollapsedChange,
   locale,
   deploymentMode,
   instances,
@@ -111,6 +144,8 @@ export function ShellLayout({
   activeTab,
   navItems,
   stale,
+  journalLocked,
+  journalLockReason,
   canWrite,
   refreshing,
   t,
@@ -122,8 +157,6 @@ export function ShellLayout({
   onSignOut,
   children,
 }: Props) {
-  const [drawerOpen, setDrawerOpen] = useState(false)
-
   const deploymentLabel =
     deploymentMode === 'hub_only'
       ? t.modeHubOnly
@@ -133,7 +166,34 @@ export function ShellLayout({
           ? t.modeCombined
           : t.modeEmpty
 
-  const controls = (
+  const shellNavItems: ShellNavItem[] = navItems.map(item => ({
+    id: item.id,
+    label: item.label,
+    group: item.group,
+    icon: tabIcon(item.id),
+  }))
+
+  const navGroupLabels =
+    locale === 'zh-CN'
+      ? { core: '核心控制', hub: 'Hub 域管理', outpost: 'Outpost 节点', system: '系统设置' }
+      : { core: 'Core', hub: 'Hub Domain', outpost: 'Outpost Edge', system: 'System' }
+
+  const brand = (
+    <div className="brand" data-testid="console-brand">
+      <span className="brand-mark" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="brand-text">{t.brand}</span>
+      {skin.shell === 'flight-hud' && (
+        <HudReticle label="HUD" value={activeInstance?.alias ?? deploymentMode} />
+      )}
+    </div>
+  )
+
+  const headerActions = (
     <div className="shell-controls">
       {instances.length > 0 && (
         <label className="compact-select">
@@ -179,6 +239,7 @@ export function ShellLayout({
       <button
         type="button"
         className="btn ghost"
+        data-testid="refresh-btn"
         aria-label={t.refresh}
         onClick={onRefresh}
         disabled={refreshing}
@@ -191,175 +252,72 @@ export function ShellLayout({
     </div>
   )
 
-  const statusBanners = (
+  const statusStrip = (
     <>
-      {stale && (
-        <div className="banner warn" role="status" data-testid="stale-banner">
-          {t.staleBanner}
-        </div>
+      <span className="status-chip">{deploymentLabel}</span>
+      {activeInstance && (
+        <>
+          <StatusBadge
+            status={instanceSemanticStatus(activeInstance.state)}
+            label={`${activeInstance.alias}: ${stateBadgeLabel(activeInstance.state, t)}`}
+          />
+          <span className="dc-muted">
+            {activeInstance.product.toUpperCase()} {activeInstance.product_version ?? ''}
+          </span>
+        </>
       )}
-      {activeInstance?.state === 'online_v1_readonly' && (
-        <div className="banner info" role="status" data-testid="v1-readonly-banner">
-          {t.v1ReadOnlyBanner}
-        </div>
-      )}
-      {!canWrite && (
-        <div className="banner info" role="status">
-          {t.readOnlySessionBanner}
-        </div>
-      )}
+      {!canWrite && <StatusBadge status="permission-denied" label={t.readOnlySessionBanner} />}
+      {stale && <StatusBadge status="stale" label={t.statusStale} />}
+      {journalLocked && <StatusBadge status="critical" label={t.journalLockedTitle} />}
     </>
   )
 
   return (
-    <div
-      className="console-app"
+    <AppShell
+      layout={mapSkinShell(skin.shell)}
+      skinId={skin.id}
+      motion={effectiveMotion}
+      density={density}
+      themeMode={appearanceMode}
       style={themeStyle}
-      data-skin={skin.id}
-      data-shell={skin.shell}
-      data-card-style={skin.cardStyle}
-      data-density={density}
-      data-appearance-mode={appearanceMode}
-      data-motion={reducedMotion ? 'reduced' : 'normal'}
+      brand={brand}
+      headerActions={headerActions}
+      statusStrip={statusStrip}
+      navItems={shellNavItems}
+      activeNavId={activeTab}
+      onSelectNav={id => onSelectTab(id as NavTab)}
+      navGroupLabels={navGroupLabels}
+      sidebarCollapsed={sidebarCollapsed}
+      onSidebarCollapsedChange={onSidebarCollapsedChange}
+      collapseSidebarLabel={t.sidebarCollapse}
+      expandSidebarLabel={t.sidebarExpand}
+      menuLabel={t.menuLabel}
+      closeMenuLabel={t.close}
     >
-      {skin.shell === 'topbar' && (
-        <>
-          <header className="topbar" data-testid="shell-topbar">
-            <div className="brand">
-              <span className="brand-mark" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
-              <span>{t.brand}</span>
-              <span className="pill subtle">{deploymentLabel}</span>
-            </div>
-            <nav className="primary-tabs" aria-label={t.navPrimaryAria}>
-              {navItems.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`nav-${item.id}`}
-                  aria-current={activeTab === item.id ? 'page' : undefined}
-                  onClick={() => onSelectTab(item.id)}
-                >
-                  {tabIcon(item.id)}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
-            <div className="spacer" />
-            {controls}
-          </header>
-          <main className="main-workspace">
-            {statusBanners}
-            {children}
-          </main>
-        </>
-      )}
-
-      {skin.shell === 'sidebar' && (
-        <div className="command-deck-layout" data-testid="shell-command-deck">
-          <aside className={`deck-sidebar ${drawerOpen ? 'open' : ''}`} aria-label={t.navCommandDeckAria}>
-            <div className="deck-brand">
-              <Layers size={18} aria-hidden="true" />
-              <div>
-                <strong>{t.brand}</strong>
-                <small>{deploymentLabel}</small>
-              </div>
-              <button
-                type="button"
-                className="icon-btn mobile-only"
-                aria-label={t.close}
-                onClick={() => setDrawerOpen(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            {activeInstance && (
-              <div className="deck-telemetry-strip">
-                <span className="pill">{activeInstance.product.toUpperCase()}</span>
-                <span className={`pill state-${activeInstance.state}`}>
-                  {stateBadgeLabel(activeInstance.state, t)}
-                </span>
-              </div>
+      <div className={`console-skin-body skin-${skin.id}`} data-skin-id={skin.id} data-card-style={skin.cardStyle}>
+        {stale && (
+          <div className="banner warn" role="status" data-testid="stale-banner">
+            {t.staleBanner}
+          </div>
+        )}
+        {activeInstance?.state === 'online_v1_readonly' && (
+          <div className="banner info" role="status" data-testid="v1-readonly-banner">
+            {t.v1ReadOnlyBanner}
+          </div>
+        )}
+        {journalLocked && (
+          <div className="banner danger" role="alert" data-testid="journal-locked-banner">
+            <strong>{t.journalLockedTitle}</strong> — {t.journalLockedBody}
+            {journalLockReason && (
+              <details className="dc-raw-disclosure">
+                <summary>{t.rawDiagnosticsLabel}</summary>
+                <code>{journalLockReason}</code>
+              </details>
             )}
-            <nav className="deck-nav">
-              {navItems.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`nav-${item.id}`}
-                  aria-current={activeTab === item.id ? 'page' : undefined}
-                  onClick={() => {
-                    onSelectTab(item.id)
-                    setDrawerOpen(false)
-                  }}
-                >
-                  {tabIcon(item.id)}
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
-          </aside>
-          <div className="deck-content">
-            <header className="deck-header">
-              <button
-                type="button"
-                className="icon-btn mobile-only"
-                aria-label={t.menuLabel}
-                onClick={() => setDrawerOpen(true)}
-              >
-                <Menu size={18} />
-              </button>
-              <div className="deck-context">
-                <strong>{activeInstance?.alias ?? t.modeEmpty}</strong>
-                {activeInstance?.product_version && (
-                  <span className="muted-text">v{activeInstance.product_version}</span>
-                )}
-              </div>
-              <div className="spacer" />
-              {controls}
-            </header>
-            <main className="main-workspace">
-              {statusBanners}
-              {children}
-            </main>
           </div>
-        </div>
-      )}
-
-      {skin.shell === 'minimal' && (
-        <div className="minimal-layout" data-testid="shell-minimal">
-          <header className="minimal-header">
-            <div className="brand">
-              <strong>{t.brand}</strong>
-              <span className="muted-text">· {deploymentLabel}</span>
-            </div>
-            {controls}
-          </header>
-          <div className="minimal-body">
-            <nav className="minimal-nav" aria-label={t.navMinimalAria}>
-              {navItems.map(item => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`nav-${item.id}`}
-                  aria-current={activeTab === item.id ? 'page' : undefined}
-                  onClick={() => onSelectTab(item.id)}
-                >
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
-            <main className="main-workspace minimal-main">
-              {statusBanners}
-              {children}
-            </main>
-          </div>
-        </div>
-      )}
-    </div>
+        )}
+        {children}
+      </div>
+    </AppShell>
   )
 }

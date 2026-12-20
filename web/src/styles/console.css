@@ -885,4 +885,64 @@
       height: auto !important;
     }
   }
+
+  /* 008A Four-skin & Flight HUD Cockpit Layouts */
+  .console-skin-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+  .console-skin-body[data-card-style="flat"] .panel {
+    border-radius: 3px;
+    background: transparent;
+  }
+  .console-skin-body[data-card-style="framed-compact"] .panel {
+    padding: 12px;
+    border-radius: 5px;
+  }
+  .hud-three-col {
+    display: grid;
+    grid-template-columns: minmax(190px, 240px) minmax(0, 1fr) minmax(190px, 240px);
+    gap: 12px;
+    align-items: start;
+  }
+  .hud-wing {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .hud-center {
+    min-width: 0;
+  }
+  .hud-telemetry-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px dashed var(--border);
+    border-radius: 4px;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 0.76rem;
+    font-weight: 600;
+  }
+  .brand-text {
+    white-space: nowrap;
+  }
+  @media (max-width: 1080px) {
+    .hud-three-col {
+      grid-template-columns: 1fr;
+    }
+  }
 }
