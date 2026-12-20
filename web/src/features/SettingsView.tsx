@@ -156,7 +156,7 @@ export function SettingsView({
         <div>
           <h1 id="settings-heading">{t.settingsTitle}</h1>
           <p className="subheading">
-            @dashboard-collections/framework 0.3.0-rc.2 (MIT) · {activeSkin.schema}
+            @dashboard-collections/framework 0.4.0-rc.1 (MIT) · {activeSkin.schema}
           </p>
         </div>
         <div className="actions">
@@ -175,6 +175,8 @@ export function SettingsView({
                 mode: 'dark',
                 density: 'comfortable',
                 reduced_motion: false,
+                motion: 'system',
+                sidebar_collapsed: false,
                 typography: 'system',
                 chart_palette: 'scientific',
                 accent: null,
@@ -226,6 +228,24 @@ export function SettingsView({
       {section === 'skins' && (
         <div className="panel">
           <h2>{t.settingsSkinSection}</h2>
+          <div className="inline-actions" style={{ marginBottom: 12 }}>
+            <label className="compact-select">
+              <span>{t.motionLabel}</span>
+              <select
+                data-testid="motion-mode-select"
+                aria-label={t.motionLabel}
+                value={preferences.motion ?? (preferences.reduced_motion ? 'off' : 'system')}
+                onChange={e => {
+                  const m = e.target.value as 'system' | 'off' | 'standard'
+                  void save({ ...preferences, motion: m, reduced_motion: m === 'off' })
+                }}
+              >
+                <option value="system">{t.motionSystem}</option>
+                <option value="off">{t.motionOff}</option>
+                <option value="standard">{t.motionStandard}</option>
+              </select>
+            </label>
+          </div>
           <div className="skin-cards">
             {allSkins.map(skin => {
               const selected = (previewSkin?.id ?? preferences.skin) === skin.id

@@ -3,13 +3,22 @@ export class ApiError extends Error {
   readonly code: string
   readonly requestId?: string
   readonly revision?: string
+  readonly notSent: boolean
 
-  constructor(status: number, code: string, message: string, requestId?: string, revision?: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    requestId?: string,
+    revision?: string,
+    notSent = false,
+  ) {
     super(message || code)
     this.status = status
     this.code = code
     this.requestId = requestId
     this.revision = revision
+    this.notSent = notSent
   }
 }
 
@@ -61,10 +70,10 @@ export interface SkinManifest {
   id: string
   version: number
   localizedName: { en: string; 'zh-CN': string }
-  shell: 'topbar' | 'sidebar' | 'minimal'
-  navStyle: 'tabs' | 'rail-grouped' | 'list-vertical'
-  overviewLayout: 'collection-grid' | 'telemetry-split' | 'linear-stack'
-  cardStyle: 'bordered' | 'framed-compact' | 'flat'
+  shell: 'topbar' | 'sidebar' | 'flight-hud' | 'minimal'
+  navStyle: 'tabs' | 'rail-grouped' | 'hud-rail' | 'list-vertical'
+  overviewLayout: 'collection-grid' | 'telemetry-split' | 'hud-cockpit' | 'linear-stack'
+  cardStyle: 'bordered' | 'framed-compact' | 'hud-segmented' | 'flat'
   tableDensity: 'comfortable' | 'compact' | 'dense'
   iconSet: 'lucide-standard' | 'lucide-technical' | 'lucide-minimal'
   appearancePreset: string
@@ -80,6 +89,8 @@ export interface ConsolePreferences {
   mode: 'light' | 'dark' | 'oled' | 'system'
   density: 'comfortable' | 'compact' | 'dense'
   reduced_motion: boolean
+  motion?: 'system' | 'off' | 'standard'
+  sidebar_collapsed?: boolean
   typography: 'system' | 'editorial' | 'mono'
   chart_palette: 'scientific' | 'pastel' | 'vivid' | 'monochrome'
   accent?: string | null
@@ -187,6 +198,7 @@ async function request<T>(
       String(parsed.message ?? parsed.error ?? `HTTP ${resp.status}`),
       typeof parsed.request_id === 'string' ? parsed.request_id : undefined,
       typeof parsed.revision === 'string' ? parsed.revision : undefined,
+      parsed.not_sent === true,
     )
   }
   return parsed as T
@@ -228,25 +240,30 @@ export const api = {
       { signal },
     ),
 
-  getUsers: (alias: string, search?: string) =>
+  getUsers: (alias: string, search?: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: { items: Record<string, unknown>[]; total: number } }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/users${search ? `?search=${encodeURIComponent(search)}` : ''}`,
+      { signal },
     ),
-  getDevices: (alias: string, search?: string) =>
+  getDevices: (alias: string, search?: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: { items: Record<string, unknown>[]; total: number } }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/devices${search ? `?search=${encodeURIComponent(search)}` : ''}`,
+      { signal },
     ),
-  getSubscriptions: (alias: string, search?: string) =>
+  getSubscriptions: (alias: string, search?: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: { items: Record<string, unknown>[]; total: number } }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/subscriptions${search ? `?search=${encodeURIComponent(search)}` : ''}`,
+      { signal },
     ),
-  getRouting: (alias: string) =>
+  getRouting: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/routing`,
+      { signal },
     ),
-  getRulesCatalog: (alias: string) =>
+  getRulesCatalog: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/rules/catalog`,
+      { signal },
     ),
   searchRules: (alias: string, body: { set: string; query?: string; offset?: number; limit?: number }) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
@@ -259,48 +276,53 @@ export const api = {
       { method: 'POST', body },
     ),
 
-  getFederationPairs: (alias: string) =>
+  getFederationPairs: (alias: string, signal?: AbortSignal) =>
     request<{
       revision: string
       observed_at: string
       data: { items: Record<string, unknown>[]; total: number; invitations?: Record<string, unknown>[] }
-    }>(`/api/v1/instances/${encodeURIComponent(alias)}/federation/pairs`),
-  getFederationGrants: (alias: string) =>
+    }>(`/api/v1/instances/${encodeURIComponent(alias)}/federation/pairs`, { signal }),
+  getFederationGrants: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: { items: Record<string, unknown>[]; total: number } }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/federation/grants`,
+      { signal },
     ),
 
-  getEndpoints: (alias: string) =>
+  getEndpoints: (alias: string, signal?: AbortSignal) =>
     request<{
       revision: string
       observed_at: string
       data: { items: Record<string, unknown>[]; total: number; config_digest?: string }
-    }>(`/api/v1/instances/${encodeURIComponent(alias)}/endpoints`),
-  getCores: (alias: string) =>
+    }>(`/api/v1/instances/${encodeURIComponent(alias)}/endpoints`, { signal }),
+  getCores: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/cores`,
+      { signal },
     ),
-  getCertificates: (alias: string) =>
+  getCertificates: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/certificates`,
+      { signal },
     ),
-  getBeacon: (alias: string) =>
+  getBeacon: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/beacon`,
+      { signal },
     ),
-  getLifecycle: (alias: string) =>
-    request<Record<string, unknown>>(`/api/v1/instances/${encodeURIComponent(alias)}/lifecycle`),
-  getDiagnostics: (alias: string) =>
+  getLifecycle: (alias: string, signal?: AbortSignal) =>
+    request<Record<string, unknown>>(`/api/v1/instances/${encodeURIComponent(alias)}/lifecycle`, { signal }),
+  getDiagnostics: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/diagnostics`,
+      { signal },
     ),
-  getAudit: (alias: string) =>
+  getAudit: (alias: string, signal?: AbortSignal) =>
     request<{
       alias: string
       observed_at: string
       console_audit: Record<string, unknown>[]
       product_operations?: { items: OperationRecord[]; total: number } | null
-    }>(`/api/v1/instances/${encodeURIComponent(alias)}/audit`),
+    }>(`/api/v1/instances/${encodeURIComponent(alias)}/audit`, { signal }),
 
   planOperation: (
     alias: string,

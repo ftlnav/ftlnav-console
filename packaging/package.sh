@@ -58,8 +58,8 @@ install -d -m 0755 -- "$stage/$bundle/third-party-licenses"
     printf 'cargo_lock_sha256=%s\n' "$(sha256sum Cargo.lock | cut -d' ' -f1)"
     printf 'pnpm_lock_sha256=%s\n' "$(sha256sum web/pnpm-lock.yaml | cut -d' ' -f1)"
     printf 'framework_source=https://github.com/JerrySkywalker/dashboard-collections.git\n'
-    printf 'framework_commit=3a81996acb240772b775528179a31cd6ccbfe30c\n'
-    printf 'framework_tarball_sha256=%s\n' "$(sha256sum web/.framework-cache/dashboard-collections-framework-0.3.0-rc.2.tgz | cut -d' ' -f1)"
+    printf 'framework_commit=ea7db1c2e720a7ffec9d0768737fa10a84244cf7\n'
+    printf 'framework_tarball_sha256=%s\n' "$(sha256sum web/.framework-cache/dashboard-collections-framework-0.4.0-rc.1.tgz | cut -d' ' -f1)"
     printf 'node_version=%s\n' "$(node --version)"
     printf 'pnpm_version=%s\n' "$(pnpm --version)"
     printf 'rustc=%s\n' "$(rustc "+$toolchain" --version)"

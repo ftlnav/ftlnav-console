@@ -115,6 +115,32 @@ pub fn builtin_skins() -> Vec<SkinManifest> {
         },
         SkinManifest {
             schema: SKIN_SCHEMA.into(),
+            id: "flight-hud".into(),
+            version: 1,
+            localized_name: LocalizedName {
+                en: "Flight HUD".into(),
+                zh_cn: "飞行平视仪".into(),
+            },
+            shell: "flight-hud".into(),
+            nav_style: "hud-rail".into(),
+            overview_layout: "hud-cockpit".into(),
+            card_style: "hud-segmented".into(),
+            table_density: "compact".into(),
+            icon_set: "lucide-technical".into(),
+            appearance_preset: "oled-black".into(),
+            widget_slots: vec![
+                "federation-summary".into(),
+                "instance-health".into(),
+                "action-alerts".into(),
+                "endpoint-status".into(),
+                "certificate-expiry".into(),
+                "routing-policy".into(),
+                "resource-telemetry".into(),
+                "recent-events".into(),
+            ],
+        },
+        SkinManifest {
+            schema: SKIN_SCHEMA.into(),
             id: "minimal".into(),
             version: 1,
             localized_name: LocalizedName {
@@ -185,27 +211,30 @@ pub fn validate_skin(raw: &Value) -> Result<SkinManifest> {
         "invalid localized skin name"
     );
     ensure!(
-        matches!(skin.shell.as_str(), "topbar" | "sidebar" | "minimal"),
+        matches!(
+            skin.shell.as_str(),
+            "topbar" | "sidebar" | "flight-hud" | "minimal"
+        ),
         "unsupported shell layout"
     );
     ensure!(
         matches!(
             skin.nav_style.as_str(),
-            "tabs" | "rail-grouped" | "list-vertical"
+            "tabs" | "rail-grouped" | "hud-rail" | "list-vertical"
         ),
         "unsupported navStyle"
     );
     ensure!(
         matches!(
             skin.overview_layout.as_str(),
-            "collection-grid" | "telemetry-split" | "linear-stack"
+            "collection-grid" | "telemetry-split" | "hud-cockpit" | "linear-stack"
         ),
         "unsupported overviewLayout"
     );
     ensure!(
         matches!(
             skin.card_style.as_str(),
-            "bordered" | "framed-compact" | "flat"
+            "bordered" | "framed-compact" | "hud-segmented" | "flat"
         ),
         "unsupported cardStyle"
     );
@@ -241,6 +270,10 @@ pub fn validate_skin(raw: &Value) -> Result<SkinManifest> {
     Ok(skin)
 }
 
+fn default_motion() -> String {
+    "system".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preferences {
@@ -252,6 +285,10 @@ pub struct Preferences {
     pub mode: String,
     pub density: String,
     pub reduced_motion: bool,
+    #[serde(default = "default_motion")]
+    pub motion: String,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
     pub typography: String,
     pub chart_palette: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -276,6 +313,8 @@ impl Default for Preferences {
             mode: "dark".into(),
             density: "comfortable".into(),
             reduced_motion: false,
+            motion: default_motion(),
+            sidebar_collapsed: false,
             typography: "system".into(),
             chart_palette: "scientific".into(),
             accent: None,
@@ -310,6 +349,10 @@ pub fn validate_preferences(raw: &Value) -> Result<Preferences> {
     ensure!(
         matches!(prefs.density.as_str(), "comfortable" | "compact" | "dense"),
         "unsupported density"
+    );
+    ensure!(
+        matches!(prefs.motion.as_str(), "system" | "off" | "standard"),
+        "unsupported motion mode"
     );
     ensure!(
         matches!(prefs.typography.as_str(), "system" | "editorial" | "mono"),

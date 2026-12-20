@@ -76,6 +76,7 @@ pub struct V2Error {
     pub message: String,
     pub revision: Option<String>,
     pub observed_at: Option<String>,
+    pub not_sent: bool,
 }
 
 pub struct V2Success {
@@ -98,6 +99,7 @@ pub async fn call_v2(
         message: "instance local admin socket is unavailable".into(),
         revision: None,
         observed_at: None,
+        not_sent: true,
     })?;
     let frame = json!({
         "request_id": request_id,
@@ -112,6 +114,7 @@ pub async fn call_v2(
         message: "could not encode v2 request".into(),
         revision: None,
         observed_at: None,
+        not_sent: true,
     })?;
     let body = exchange(stream, &payload, 0, MAX_MESSAGE, read_timeout)
         .await
@@ -123,6 +126,7 @@ pub async fn call_v2(
                     message: "commit was sent to instance but response was lost or timed out; inspect operations and live state before retrying".into(),
                     revision: None,
                     observed_at: None,
+                    not_sent: false,
                 };
             }
             let code = if reason == "no_v1_reply" {
@@ -135,14 +139,25 @@ pub async fn call_v2(
                 message: "no Local Admin v2 response received".into(),
                 revision: None,
                 observed_at: None,
+                not_sent: false,
             }
         })?;
     if body.len() > MAX_MESSAGE {
+        if method == "operations.commit" {
+            return Err(V2Error {
+                code: "outcome_unknown".into(),
+                message: "commit was sent but instance response exceeded 1 MiB limit; inspect operations and live state before retrying".into(),
+                revision: None,
+                observed_at: None,
+                not_sent: false,
+            });
+        }
         return Err(V2Error {
             code: "too_large".into(),
             message: "v2 response exceeded 1 MiB limit".into(),
             revision: None,
             observed_at: None,
+            not_sent: false,
         });
     }
     let parsed: Value = serde_json::from_slice(&body).map_err(|_| {
@@ -152,6 +167,7 @@ pub async fn call_v2(
                 message: "malformed commit response from instance; inspect operations and live state before retrying".into(),
                 revision: None,
                 observed_at: None,
+                not_sent: false,
             }
         } else {
             V2Error {
@@ -159,6 +175,7 @@ pub async fn call_v2(
                 message: "malformed JSON response from instance".into(),
                 revision: None,
                 observed_at: None,
+                not_sent: false,
             }
         }
     })?;
@@ -173,14 +190,20 @@ pub async fn call_v2(
             message: "instance does not support Local Admin v2".into(),
             revision: None,
             observed_at: None,
+            not_sent: false,
         });
     }
     if parsed.get("version").and_then(Value::as_u64) != Some(2) {
         return Err(V2Error {
-            code: "not_supported".into(),
+            code: if method == "operations.commit" {
+                "outcome_unknown".into()
+            } else {
+                "not_supported".into()
+            },
             message: "unexpected local admin version".into(),
             revision: None,
             observed_at: None,
+            not_sent: false,
         });
     }
     if parsed.get("instance_id").and_then(Value::as_str) != Some(&instance.instance_id.to_string())
@@ -190,6 +213,7 @@ pub async fn call_v2(
             message: "instance UUID mismatch on response".into(),
             revision: None,
             observed_at: None,
+            not_sent: false,
         });
     }
     let revision = parsed
@@ -207,12 +231,21 @@ pub async fn call_v2(
         .and_then(Value::as_u64)
         .unwrap_or(1);
     if let Some(err) = parsed.get("error").and_then(Value::as_object) {
+        let raw_code = err
+            .get("code")
+            .and_then(Value::as_str)
+            .unwrap_or("unavailable");
+        if method == "operations.commit" && raw_code == "too_large" {
+            return Err(V2Error {
+                code: "outcome_unknown".into(),
+                message: "commit executed or ran but response exceeded 1 MiB limit; inspect operations and live state before retrying".into(),
+                revision: (!revision.is_empty()).then_some(revision),
+                observed_at: (!observed_at.is_empty()).then_some(observed_at),
+                not_sent: false,
+            });
+        }
         return Err(V2Error {
-            code: err
-                .get("code")
-                .and_then(Value::as_str)
-                .unwrap_or("unavailable")
-                .to_owned(),
+            code: raw_code.to_owned(),
             message: err
                 .get("message")
                 .and_then(Value::as_str)
@@ -220,14 +253,24 @@ pub async fn call_v2(
                 .to_owned(),
             revision: (!revision.is_empty()).then_some(revision),
             observed_at: (!observed_at.is_empty()).then_some(observed_at),
+            not_sent: false,
         });
     }
     let Some(result) = parsed.get("result") else {
         return Err(V2Error {
-            code: "invalid_response".into(),
-            message: "missing result field in v2 response".into(),
+            code: if method == "operations.commit" {
+                "outcome_unknown".into()
+            } else {
+                "invalid_response".into()
+            },
+            message: if method == "operations.commit" {
+                "commit response missing result envelope; inspect operations and live state before retrying".into()
+            } else {
+                "missing result field in v2 response".into()
+            },
             revision: None,
             observed_at: None,
+            not_sent: false,
         });
     };
     Ok(V2Success {
