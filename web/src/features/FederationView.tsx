@@ -97,8 +97,8 @@ export function FederationView({
           ? `↑ ${formatUnitValue(liveUp ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDown ?? 0, 'bytes/s')}`
           : t.telemetryQualityMissing
       const nodes: GraphNode[] = [
-        { id: 'fed-client', label: t.graphClientNode, kind: 'CLIENT', status: measured ? 'healthy' : 'unknown' },
-        { id: 'fed-egress', label: t.graphEgressNode, kind: 'EGRESS', status: measured ? 'healthy' : 'unknown' },
+        { id: 'fed-client', label: t.graphClientNode, kind: 'CLIENT', subtitle: t.attributionScopeLogical, status: measured ? 'healthy' : 'unknown' },
+        { id: 'fed-egress', label: t.graphEgressNode, kind: 'EGRESS', subtitle: t.graphPlaneData, status: measured ? 'healthy' : 'unknown' },
       ]
       const edges: GraphEdge[] = []
       if (!isHub) {
@@ -106,6 +106,7 @@ export function FederationView({
           id: `local-${instance.alias}`,
           label: instance.name ?? instance.alias,
           kind: 'OUTPOST',
+          subtitle: t.graphPlaneData,
           status: instance.state === 'online' ? 'healthy' : 'warning',
           badge: t.authorityLocal,
         })
@@ -132,7 +133,7 @@ export function FederationView({
           const id = String(p.pair_id ?? '')
           const peerId = String(p.outpost_id ?? '')
           const active = String(p.status) === 'active'
-          nodes.push({ id: `pair-${id}`, label: `Outpost ${peerId.slice(0, 10)}`, kind: 'OUTPOST', status: active ? 'healthy' : 'warning', badge: t.authorityRemote })
+          nodes.push({ id: `pair-${id}`, label: `Outpost ${peerId.slice(0, 10)}`, kind: 'OUTPOST', subtitle: t.graphPlaneData, status: active ? 'healthy' : 'warning', badge: t.authorityRemote })
           edges.push(
             { id: `d-in-${id}`, from: 'fed-client', to: `pair-${id}`, directed: true, kind: 'data', status: measured && active ? 'healthy' : 'unknown', label: rateLbl, flow: active ? flow : 0, quality },
             { id: `d-out-${id}`, from: `pair-${id}`, to: 'fed-egress', directed: true, kind: 'data', status: measured && active ? 'healthy' : 'unknown', label: t.graphEgressNode, flow: active ? flow : 0, quality },
