@@ -980,9 +980,25 @@
   }
   .split-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(500px, 100%), 1fr));
     gap: 16px;
     align-items: start;
+    min-width: 0;
+  }
+  .page-section,
+  .workspace-header,
+  .workspace-header > div,
+  .telemetry-notices {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .subheading {
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 800px) {
+    .split-grid {
+      grid-template-columns: 1fr;
+    }
   }
   @media (max-width: 1080px) {
     .hud-three-col {

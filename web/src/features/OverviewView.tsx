@@ -277,6 +277,7 @@ export function OverviewView({
           kind: 'OUTPOST',
           status: instanceSemanticStatus(instance.state),
           statusLabel: stateBadgeLabel(instance.state, t),
+          subtitle: t.graphPlaneData,
           badge: t.authorityLocal,
         })
         nodes.push({
@@ -357,6 +358,7 @@ export function OverviewView({
             label: outId === 'none' ? 'Outpost (—)' : `Outpost ${outId.slice(0, 8)}`,
             kind: 'OUTPOST',
             status: sem,
+            subtitle: t.graphPlaneData,
             badge: t.authorityRemote,
           })
           edges.push({
@@ -517,7 +519,7 @@ export function OverviewView({
           kind: 'metric',
           label: t.pairsLabel,
           value: pairs !== null ? pairs.length : null,
-          unit: 'pairs',
+          unit: locale === 'zh-CN' ? '组' : 'pairs',
         },
       },
       'endpoint-status': {
@@ -528,7 +530,7 @@ export function OverviewView({
           kind: 'metric',
           label: t.navEndpoints,
           value: endpoints !== null ? endpoints.length : null,
-          unit: 'endpoints',
+          unit: locale === 'zh-CN' ? '个' : 'endpoints',
         },
       },
       'certificate-expiry': {
