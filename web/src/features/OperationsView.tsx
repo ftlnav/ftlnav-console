@@ -430,6 +430,8 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
           events={timelineEvents}
           emptyTitle={t.statusEmpty}
           filterPlaceholder={t.searchPlaceholder}
+          detailsLabel={t.close === '关闭' ? '详情' : 'Details'}
+          statusFilterLabels={t.close === '关闭' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
         />
       </div>
     </section>

@@ -40,6 +40,11 @@ export function FederationView({ instance, canWrite, effectiveMotion = 'standard
   const isHub = instance.product === 'hub'
 
   useEffect(() => {
+    setPairs([])
+    setInvitations([])
+    setGrants([])
+    setLocalEndpoints([])
+    setSelectedPairKey(null)
     if (instance.state !== 'online') return
     const controller = new AbortController()
     let cancelled = false
@@ -81,8 +86,8 @@ export function FederationView({ instance, canWrite, effectiveMotion = 'standard
     ]
     const edges: GraphEdge[] = []
     for (const p of pairs) {
-      const id = String(isHub ? p.pair_id : p.local_id)
-      const peerId = String(isHub ? p.outpost_id : p.hub_id)
+      const id = String(isHub ? p.pair_id ?? '' : p.local_id ?? p.pair_id ?? '')
+      const peerId = String(isHub ? p.outpost_id ?? '' : p.hub_id ?? '')
       const status = String(p.status ?? 'unknown')
       const semantic: SemanticStatus =
         status === 'active' ? 'healthy' : status === 'pending' ? 'warning' : 'critical'
@@ -197,7 +202,7 @@ export function FederationView({ instance, canWrite, effectiveMotion = 'standard
                 </tr>
               ) : (
                 pairs.map((p, idx) => {
-                  const id = String(isHub ? p.pair_id : p.local_id)
+                  const id = String(isHub ? p.pair_id ?? '' : p.local_id ?? p.pair_id ?? '')
                   const status = String(p.status ?? 'unknown')
                   const grant = p.grant as Record<string, unknown> | null | undefined
                   return (

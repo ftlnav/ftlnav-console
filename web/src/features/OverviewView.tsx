@@ -412,14 +412,14 @@ export function OverviewView({
                 <TelemetryReadout
                   label={t.pairsLabel}
                   value={pairs !== null ? pairs.length : null}
-                  unit="pairs"
+                  unit={locale === 'zh-CN' ? '组' : 'pairs'}
                   status={sectionHealth.pairs}
                   meta={sectionHealth.pairs === 'unavailable' ? t.sectionUnavailable : t.authorityLocal}
                 />
                 <TelemetryReadout
                   label={t.navEndpoints}
                   value={endpoints !== null ? endpoints.length : null}
-                  unit="ep"
+                  unit={locale === 'zh-CN' ? '个' : 'ep'}
                   status={sectionHealth.endpoints}
                 />
                 <TelemetryReadout
@@ -454,7 +454,7 @@ export function OverviewView({
                 <TelemetryReadout
                   label={t.certificatesTitle}
                   value={certificates !== null ? certificates.length : null}
-                  unit="certs"
+                  unit={locale === 'zh-CN' ? '份' : 'certs'}
                   status={sectionHealth.certificates}
                 />
                 <div className="hud-telemetry-note" data-testid="telemetry-008b-notice">
@@ -470,12 +470,20 @@ export function OverviewView({
               alerts={alerts}
               acknowledgedIds={ackedAlerts}
               onAcknowledge={id => setAckedAlerts(prev => new Set(prev).add(id))}
+              acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
+              acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
               emptyTitle={t.noAttentionItems}
             />
           </HudFrame>
 
           <HudFrame title={t.hudEventsTitle} status={sectionHealth.audit} statusLabel={translateStatus(sectionHealth.audit, t)}>
-            <EventTimeline events={timelineEvents} emptyTitle={t.statusEmpty} />
+            <EventTimeline
+              events={timelineEvents}
+              emptyTitle={t.statusEmpty}
+              filterPlaceholder={t.searchPlaceholder}
+              detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+              statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
+            />
           </HudFrame>
         </section>
       </TechGridBackdrop>
@@ -545,12 +553,21 @@ export function OverviewView({
               alerts={alerts}
               acknowledgedIds={ackedAlerts}
               onAcknowledge={id => setAckedAlerts(prev => new Set(prev).add(id))}
+              acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
+              acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
               emptyTitle={t.noAttentionItems}
             />
           </article>
         </div>
 
-        <EventTimeline title={t.widgetRecentEvents} events={timelineEvents} emptyTitle={t.statusEmpty} />
+        <EventTimeline
+          title={t.widgetRecentEvents}
+          events={timelineEvents}
+          emptyTitle={t.statusEmpty}
+          filterPlaceholder={t.searchPlaceholder}
+          detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+          statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
+        />
       </section>
     )
   }
@@ -578,9 +595,21 @@ export function OverviewView({
         </article>
         <article className="panel">
           <h2>{t.attentionItems}</h2>
-          <AlertList alerts={alerts} emptyTitle={t.noAttentionItems} />
+          <AlertList
+            alerts={alerts}
+            acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
+            acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
+            emptyTitle={t.noAttentionItems}
+          />
         </article>
-        <EventTimeline title={t.widgetRecentEvents} events={timelineEvents} emptyTitle={t.statusEmpty} />
+        <EventTimeline
+          title={t.widgetRecentEvents}
+          events={timelineEvents}
+          emptyTitle={t.statusEmpty}
+          filterPlaceholder={t.searchPlaceholder}
+          detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+          statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
+        />
       </section>
     )
   }

@@ -549,6 +549,7 @@ export function App() {
           <>
             {activeTab === 'overview' && (
               <OverviewView
+                key={activeInstance?.alias ?? 'empty'}
                 instance={activeInstance}
                 statusData={statusData}
                 snapshotData={snapshotData}
@@ -576,6 +577,7 @@ export function App() {
 
             {activeTab === 'federation' && activeInstance && (
               <FederationView
+                key={activeInstance.alias}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 effectiveMotion={motionState.effective}
@@ -587,6 +589,7 @@ export function App() {
 
             {activeTab === 'devices' && activeInstance?.product === 'hub' && (
               <DevicesSubscriptionsView
+                key={activeInstance.alias}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
@@ -597,6 +600,7 @@ export function App() {
 
             {activeTab === 'routing' && activeInstance?.product === 'hub' && (
               <RoutingView
+                key={activeInstance.alias}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
@@ -607,6 +611,7 @@ export function App() {
 
             {activeTab === 'endpoints' && activeInstance && (
               <EndpointsView
+                key={activeInstance.alias}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
@@ -617,6 +622,7 @@ export function App() {
 
             {activeTab === 'operations' && activeInstance && (
               <OperationsView
+                key={activeInstance.alias}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
