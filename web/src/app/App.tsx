@@ -314,10 +314,15 @@ export function App() {
 
   const sseSnap = useLiveDataSource(sseSource, Boolean(sseSource))
 
-  // Merge live SSE payloads into overview state without extra HTTP polling
+  // Merge live SSE payloads into overview state without triggering redundant HTTP fetches (P0-03).
+  const lastSuccessMsRef = useRef(0)
+  const sseStateRef = useRef(sseSnap.connectionState)
+  sseStateRef.current = sseSnap.connectionState
+
   useEffect(() => {
     const bundle = sseSnap.data
     if (!bundle || bundle.alias !== activeAliasRef.current) return
+    if (activeInstance && bundle.instance_id && bundle.instance_id !== activeInstance.instance_id) return
     if (bundle.status) setStatusData(bundle.status)
     if (bundle.certificates) setCertificates(bundle.certificates)
     if (bundle.pairs) setPairs(bundle.pairs)
@@ -325,10 +330,11 @@ export function App() {
     if (bundle.observed_at) setObservedAt(bundle.observed_at)
     if (bundle.revision) setRevision(bundle.revision)
     if (bundle.online) {
-      setLastSuccessMs(Date.now())
+      lastSuccessMsRef.current = Date.now()
+      setLastSuccessMs(lastSuccessMsRef.current)
       setStale(false)
     }
-  }, [sseSnap.data])
+  }, [sseSnap.data, activeInstance])
 
   useEffect(() => {
     if (sseSnap.data?.lastOperationEvent?.operation_id) {
@@ -426,7 +432,8 @@ export function App() {
           setSectionHealth(nextHealth)
 
           if (stRes.status === 'fulfilled') {
-            setLastSuccessMs(Date.now())
+            lastSuccessMsRef.current = Date.now()
+            setLastSuccessMs(lastSuccessMsRef.current)
             setStale(false)
           } else {
             setStale(true)
@@ -450,7 +457,8 @@ export function App() {
             endpoints: 'healthy',
             audit: 'unsupported',
           })
-          setLastSuccessMs(Date.now())
+          lastSuccessMsRef.current = Date.now()
+          setLastSuccessMs(lastSuccessMsRef.current)
           setStale(false)
         } else {
           const st: SemanticStatus =
@@ -488,20 +496,24 @@ export function App() {
     [session, activeInstance],
   )
 
-  // Clear existing data when switching active instance so old instance never flashes under new alias!
-  const prevAliasRef = useRef(activeAlias)
+  // P0-03 + P0-06 fix: NEVER include lastSuccessMs in effect dependencies (breaks self-exciting loop!),
+  // scope by immutable instance_id, and skip periodic HTTP polling whenever SSE is live!
+  const prevInstanceIdRef = useRef(activeInstance?.instance_id ?? '')
   useEffect(() => {
     if (!session || !activeInstance) return
-    const switched = prevAliasRef.current !== activeInstance.alias
-    prevAliasRef.current = activeInstance.alias
+    const switched = prevInstanceIdRef.current !== activeInstance.instance_id
+    prevInstanceIdRef.current = activeInstance.instance_id
     void loadOverview(switched)
     const tick = () => {
       if (document.hidden) return
+      // Healthy live SSE already pushes snapshots & deltas; zero redundant HTTP polling!
+      if (sseStateRef.current === 'live' || sseStateRef.current === 'paused') return
       void loadOverview(false)
     }
-    const interval = window.setInterval(tick, 15_000)
+    const interval = window.setInterval(tick, 30_000)
     const staleCheck = window.setInterval(() => {
-      if (lastSuccessMs > 0 && Date.now() - lastSuccessMs > 45_000) {
+      if (sseStateRef.current === 'paused') return
+      if (lastSuccessMsRef.current > 0 && Date.now() - lastSuccessMsRef.current > 45_000) {
         setStale(true)
       }
     }, 5_000)
@@ -510,7 +522,7 @@ export function App() {
       window.clearInterval(staleCheck)
       overviewAbortRef.current?.abort()
     }
-  }, [session, activeInstance, loadOverview, lastSuccessMs, refreshTick])
+  }, [session, activeInstance?.instance_id, loadOverview, refreshTick])
 
   const savePreferences = async (next: ConsolePreferences) => {
     const res = await api.putPreferences(next)
@@ -652,8 +664,13 @@ export function App() {
           <>
             {activeTab === 'overview' && (
               <OverviewView
-                key={activeInstance?.alias ?? 'empty'}
+                key={activeInstance?.instance_id ?? 'empty'}
                 instance={activeInstance}
+                allInstances={instances}
+                onSelectInstance={alias => {
+                  setActiveAlias(alias)
+                  setRefreshTick(v => v + 1)
+                }}
                 deploymentMode={deploymentMode}
                 statusData={statusData}
                 snapshotData={snapshotData}
@@ -684,7 +701,7 @@ export function App() {
 
             {activeTab === 'telemetry' && activeInstance && (
               <TelemetryView
-                key={activeInstance.alias}
+                key={activeInstance.instance_id}
                 instance={activeInstance}
                 deploymentMode={deploymentMode}
                 liveSnapshot={sseSnap.data?.telemetry ?? null}

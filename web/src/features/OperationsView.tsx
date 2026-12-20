@@ -124,10 +124,10 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
     if (opJournal) {
       checks.push({
         id: 'operation-journal',
-        label: t.journalLockedTitle,
-        status: opJournal.locked ? 'critical' : 'healthy',
-        statusLabel: opJournal.locked ? t.unavailable : t.statusHealthy,
-        summary: opJournal.locked ? t.journalLockedBody : t.statusHealthy,
+        label: t.journalHealthTitle,
+        status: opJournal.locked ? 'critical' : opJournal.healthy === false ? 'warning' : 'healthy',
+        statusLabel: opJournal.locked ? t.journalLockedTitle : opJournal.healthy === false ? t.degraded : t.statusHealthy,
+        summary: opJournal.locked ? t.journalLockedBody : opJournal.message ?? t.statusHealthy,
         rawCode: opJournal.reason,
       })
     }

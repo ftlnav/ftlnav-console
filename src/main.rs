@@ -1252,6 +1252,190 @@ async fn operations_delivery(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BffDeliveryRevealBody {
+    subscription_id: String,
+    #[serde(default)]
+    expected_url_generation: Option<u64>,
+    #[serde(default)]
+    include_yaml: Option<bool>,
+    confirm: bool,
+}
+
+async fn delivery_reveal(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+    Json(body): Json<BffDeliveryRevealBody>,
+) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    if instance.product != "hub" {
+        return json_err(
+            StatusCode::NOT_IMPLEMENTED,
+            &req_id,
+            "not_supported",
+            "subscription delivery reveal is only supported on Hub instances",
+        );
+    }
+    if !body.confirm {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "explicit confirm=true is required to reveal a subscription bearer URL",
+        );
+    }
+    let mut params = serde_json::Map::new();
+    params.insert("actor_id".into(), Value::String(rec.actor_id.clone()));
+    params.insert("session_id".into(), Value::String(rec.session_id.clone()));
+    params.insert(
+        "subscription_id".into(),
+        Value::String(body.subscription_id.clone()),
+    );
+    params.insert("confirm".into(), Value::Bool(true));
+    if let Some(gen_val) = body.expected_url_generation {
+        params.insert("expected_url_generation".into(), json!(gen_val));
+    }
+    if let Some(inc_yaml) = body.include_yaml {
+        params.insert("include_yaml".into(), Value::Bool(inc_yaml));
+    }
+    match call_v2(
+        instance,
+        &req_id,
+        "subscription.delivery.reveal",
+        Value::Object(params),
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => {
+            let dlv_id = ok
+                .result
+                .get("delivery_id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: rec.actor_id,
+                alias: instance.alias.clone(),
+                instance_id: instance.instance_id.to_string(),
+                action: "subscription.delivery.reveal".into(),
+                plan_id: None,
+                operation_id: dlv_id,
+                revision_before: None,
+                revision_after: None,
+                outcome: "issued".into(),
+                error_code: None,
+            });
+            json_ok(&req_id, ok.result)
+        }
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BffDeliveryExportBody {
+    subscription_id: String,
+    format: String,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    expected_url_generation: Option<u64>,
+    confirm: bool,
+}
+
+async fn delivery_export(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+    Json(body): Json<BffDeliveryExportBody>,
+) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    if instance.product != "hub" {
+        return json_err(
+            StatusCode::NOT_IMPLEMENTED,
+            &req_id,
+            "not_supported",
+            "subscription delivery export is only supported on Hub instances",
+        );
+    }
+    if !body.confirm || !matches!(body.format.as_str(), "url" | "yaml") {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "confirm=true and format in (url, yaml) are required",
+        );
+    }
+    let mut params = serde_json::Map::new();
+    params.insert("actor_id".into(), Value::String(rec.actor_id.clone()));
+    params.insert("session_id".into(), Value::String(rec.session_id.clone()));
+    params.insert(
+        "subscription_id".into(),
+        Value::String(body.subscription_id.clone()),
+    );
+    params.insert("format".into(), Value::String(body.format));
+    params.insert("confirm".into(), Value::Bool(true));
+    if let Some(u) = body.url {
+        params.insert("url".into(), Value::String(u));
+    }
+    if let Some(gen_val) = body.expected_url_generation {
+        params.insert("expected_url_generation".into(), json!(gen_val));
+    }
+    match call_v2(
+        instance,
+        &req_id,
+        "subscription.delivery.export",
+        Value::Object(params),
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => {
+            let dlv_id = ok
+                .result
+                .get("delivery_id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: rec.actor_id,
+                alias: instance.alias.clone(),
+                instance_id: instance.instance_id.to_string(),
+                action: "subscription.delivery.export".into(),
+                plan_id: None,
+                operation_id: dlv_id,
+                revision_before: None,
+                revision_after: None,
+                outcome: "issued".into(),
+                error_code: None,
+            });
+            json_ok(&req_id, ok.result)
+        }
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct TelemetrySeriesQuery {
@@ -1261,6 +1445,8 @@ struct TelemetrySeriesQuery {
     from_ts: Option<i64>,
     #[serde(default)]
     to_ts: Option<i64>,
+    #[serde(default)]
+    outpost_instance_id: Option<String>,
     #[serde(default)]
     endpoint_id: Option<String>,
     #[serde(default)]
@@ -1363,6 +1549,9 @@ async fn telemetry_series(
     if let Some(v) = q.to_ts {
         params.insert("to_ts".into(), json!(v));
     }
+    if let Some(v) = q.outpost_instance_id {
+        params.insert("outpost_instance_id".into(), Value::String(v));
+    }
     if let Some(v) = q.endpoint_id {
         params.insert("endpoint_id".into(), Value::String(v));
     }
@@ -1429,11 +1618,10 @@ async fn sse_stream_handler(
             "active operator session required",
         );
     };
-    let alias = match q.alias {
-        Some(a) if !a.is_empty() => a,
-        _ => match state.instances.keys().next() {
-            Some(first) => first.clone(),
-            None => {
+    let target_instances: Vec<Instance> = match q.alias.as_deref() {
+        None | Some("") | Some("all") => {
+            let list: Vec<Instance> = state.instances.values().cloned().collect();
+            if list.is_empty() {
                 return json_err(
                     StatusCode::NOT_FOUND,
                     &req_id,
@@ -1441,11 +1629,12 @@ async fn sse_stream_handler(
                     "no registered instances available for SSE stream",
                 );
             }
+            list
+        }
+        Some(alias) => match get_instance(&state, alias, &req_id) {
+            Ok(i) => vec![i.clone()],
+            Err(resp) => return resp,
         },
-    };
-    let instance = match get_instance(&state, &alias, &req_id) {
-        Ok(i) => i.clone(),
-        Err(resp) => return resp,
     };
     let Some(guard) = state.sse.try_acquire_stream(&rec.session_id).await else {
         return json_err(
@@ -1472,7 +1661,7 @@ async fn sse_stream_handler(
         Arc::clone(&state.sessions),
         session_token,
         rec.session_id,
-        instance,
+        target_instances,
         last_event_id,
         sender,
     );
@@ -1618,6 +1807,14 @@ fn build_router(shared: Shared) -> Router {
         .route(
             "/api/v1/instances/{alias}/operations/{id}/delivery",
             post(operations_delivery),
+        )
+        .route(
+            "/api/v1/instances/{alias}/delivery/reveal",
+            post(delivery_reveal),
+        )
+        .route(
+            "/api/v1/instances/{alias}/delivery/export",
+            post(delivery_export),
         )
         .fallback(get(static_handler))
         .layer(middleware::from_fn_with_state(guard_state, origin_guard))

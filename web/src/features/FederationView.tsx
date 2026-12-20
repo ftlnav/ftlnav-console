@@ -50,12 +50,17 @@ export function FederationView({
   const writable = canWrite && instance.write_supported
   const isHub = instance.product === 'hub'
 
+  // P0-04 fix: preserve pairs/grants/selection across background refresh; clear only on instance_id switch!
+  const prevInstId = useMemo(() => ({ current: '' }), [])
   useEffect(() => {
-    setPairs([])
-    setInvitations([])
-    setGrants([])
-    setLocalEndpoints([])
-    setSelectedPairKey(null)
+    if (prevInstId.current !== instance.instance_id) {
+      prevInstId.current = instance.instance_id
+      setPairs([])
+      setInvitations([])
+      setGrants([])
+      setLocalEndpoints([])
+      setSelectedPairKey(null)
+    }
     if (instance.state !== 'online') return
     const controller = new AbortController()
     let cancelled = false
@@ -82,7 +87,7 @@ export function FederationView({
       cancelled = true
       controller.abort()
     }
-  }, [instance.alias, instance.state, refreshTick])
+  }, [instance.instance_id, instance.alias, instance.state, refreshTick, prevInstId])
 
   const { fedNodes, fedEdges } = useMemo(() => {
     if (plane === 'data') {
@@ -129,14 +134,28 @@ export function FederationView({
           subtitle: t.graphPlaneControl,
           badge: t.authorityLocal,
         })
+        const byOutpostMap = new Map(
+          (telemetrySnapshot?.by_outpost ?? []).map(row => [row.outpost_instance_id, row]),
+        )
         for (const p of pairs) {
           const id = String(p.pair_id ?? '')
           const peerId = String(p.outpost_id ?? '')
           const active = String(p.status) === 'active'
+          const opMetrics = byOutpostMap.get(peerId)
+          const opRateTotal = opMetrics ? opMetrics.upload_bps + opMetrics.download_bps : 0
+          const opHasRate = opMetrics !== undefined && opRateTotal > 0
+          const opRateLbl = opMetrics
+            ? `↑ ${formatUnitValue(opMetrics.upload_bps, 'bytes/s')} · ↓ ${formatUnitValue(opMetrics.download_bps, 'bytes/s')}`
+            : '—'
+          const op24hLbl = opMetrics
+            ? formatUnitValue(opMetrics.upload_bytes_24h + opMetrics.download_bytes_24h, 'bytes')
+            : '—'
+          const opFlow = active && opHasRate ? Math.max(1, Math.round(opRateTotal)) : 0
+          const opQuality = opMetrics ? (opHasRate ? 'measured' : 'stale') : 'missing'
           nodes.push({ id: `pair-${id}`, label: `Outpost ${peerId.slice(0, 10)}`, kind: 'OUTPOST', subtitle: t.graphPlaneData, status: active ? 'healthy' : 'warning', badge: t.authorityRemote })
           edges.push(
-            { id: `d-in-${id}`, from: 'fed-client', to: `pair-${id}`, directed: true, kind: 'data', status: measured && active ? 'healthy' : 'unknown', label: rateLbl, flow: active ? flow : 0, quality },
-            { id: `d-out-${id}`, from: `pair-${id}`, to: 'fed-egress', directed: true, kind: 'data', status: measured && active ? 'healthy' : 'unknown', label: t.graphEgressNode, flow: active ? flow : 0, quality },
+            { id: `d-in-${id}`, from: 'fed-client', to: `pair-${id}`, directed: true, kind: 'data', status: opHasRate && active ? 'healthy' : 'unknown', label: opRateLbl, flow: opFlow, quality: opQuality },
+            { id: `d-out-${id}`, from: `pair-${id}`, to: 'fed-egress', directed: true, kind: 'data', status: opHasRate && active ? 'healthy' : 'unknown', label: op24hLbl, flow: opFlow, quality: opQuality },
             { id: `c-${id}`, from: `local-${instance.alias}`, to: `pair-${id}`, directed: true, kind: 'control', status: active ? 'healthy' : 'warning', label: t.graphPlaneControl, flow: 0 },
           )
         }

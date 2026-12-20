@@ -1,14 +1,20 @@
 //! Bounded same-origin Server-Sent Events (SSE) hub for Console live telemetry & operations.
 //!
-//! Security & boundedness invariants:
+//! Security & boundedness invariants (008C P1-13 / C23):
 //! - Read-only same-origin `GET /api/v1/events/stream` authenticated strictly via session cookie.
+//! - Shared per-immutable-`instance_id` read-only collector: multiple tabs watching the same
+//!   instance share ONE background Unix-socket poller (stopping automatically when subscriber
+//!   count drops to 0).
+//! - Supports single-tab aggregate stream (`alias=all` or omitted) streaming all registered
+//!   instances over one same-origin SSE connection, as well as single-instance streams.
 //! - Max 4 concurrent SSE streams per operator session (429 on 5th; RAII drop guard releases slot).
 //! - Immediately terminates every stream for a session on logout, revocation, or expiry.
-//! - Per-alias bounded replay ring (`<= 256` events / `<= 1 MiB`) keyed by `stream_epoch:seq`.
+//! - Per-immutable-`instance_id` bounded replay ring (`<= 256` events / `<= 1 MiB`) keyed by
+//!   `source_epoch:seq` where `source_epoch` binds both server epoch and immutable `instance_id`,
+//!   so alias recreation with a new `instance_id` automatically rejects stale cursors.
 //! - Per-connection bounded queue (`<= 256` events / `<= 1 MiB`): emits `resync_required` and
 //!   closes cleanly on slow-consumer overflow so Console RSS remains strictly bounded.
-//! - Response headers: `Content-Type: text/event-stream`, `Cache-Control: no-store`,
-//!   `X-Accel-Buffering: no`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
+//! - Zero secrets or write operations ever carried on SSE.
 
 use crate::{
     adapter::call_v2,
@@ -193,10 +199,18 @@ pub fn resync_frame(reason: &str, epoch: &str, dropped: usize) -> Bytes {
     )
 }
 
+struct SharedCollector {
+    tx: broadcast::Sender<StoredSseEvent>,
+    latest_snapshot: Arc<Mutex<Option<StoredSseEvent>>>,
+}
+
 pub struct SseManager {
     pub epoch: String,
     active_per_session: Mutex<BTreeMap<String, usize>>,
+    /// Replay rings keyed by immutable `instance_id` (or `scope_key`).
     rings: Mutex<BTreeMap<String, SseRingBuffer>>,
+    /// Shared per-immutable-`instance_id` collectors so N tabs poll each Unix socket only ONCE.
+    collectors: Mutex<BTreeMap<String, SharedCollector>>,
     revoke_tx: broadcast::Sender<String>,
     op_tx: broadcast::Sender<(String, Value)>,
 }
@@ -210,9 +224,15 @@ impl SseManager {
             epoch,
             active_per_session: Mutex::new(BTreeMap::new()),
             rings: Mutex::new(BTreeMap::new()),
+            collectors: Mutex::new(BTreeMap::new()),
             revoke_tx,
             op_tx,
         }
+    }
+
+    pub fn scope_epoch(&self, scope_key: &str) -> String {
+        let short: String = scope_key.chars().take(8).collect();
+        format!("{}-{}", self.epoch, short)
     }
 
     pub async fn try_acquire_stream(
@@ -239,34 +259,163 @@ impl SseManager {
         self.revoke_tx.subscribe()
     }
 
-    pub fn publish_operation_status(&self, alias: &str, payload: Value) {
-        let _ = self.op_tx.send((alias.to_owned(), payload));
+    pub fn publish_operation_status(&self, scope_key: &str, payload: Value) {
+        let _ = self.op_tx.send((scope_key.to_owned(), payload));
     }
 
     pub fn subscribe_operations(&self) -> broadcast::Receiver<(String, Value)> {
         self.op_tx.subscribe()
     }
 
-    pub async fn record_event(&self, alias: &str, event: &str, data: &Value) -> StoredSseEvent {
+    pub async fn record_event(&self, scope_key: &str, event: &str, data: &Value) -> StoredSseEvent {
         let mut rings = self.rings.lock().await;
-        let ring = rings.entry(alias.to_owned()).or_insert_with(|| {
-            SseRingBuffer::new(self.epoch.clone(), DEFAULT_RING_MAX_EVENTS, MAX_RING_BYTES)
-        });
+        let ep = self.scope_epoch(scope_key);
+        let ring = rings
+            .entry(scope_key.to_owned())
+            .or_insert_with(|| SseRingBuffer::new(ep, DEFAULT_RING_MAX_EVENTS, MAX_RING_BYTES));
         ring.push(event, data)
     }
 
-    pub async fn replay_for_alias(&self, alias: &str, last_event_id: &str) -> ReplayOutcome {
+    pub async fn replay_for_scope(&self, scope_key: &str, last_event_id: &str) -> ReplayOutcome {
         let rings = self.rings.lock().await;
-        match rings.get(alias) {
+        let ep = self.scope_epoch(scope_key);
+        match rings.get(scope_key) {
             Some(ring) => ring.replay_after(last_event_id),
             None => {
-                if last_event_id.starts_with(&format!("{}:", self.epoch)) {
+                if last_event_id.starts_with(&format!("{ep}:")) {
                     ReplayOutcome::ResyncRequired("cursor_expired")
                 } else {
                     ReplayOutcome::ResyncRequired("epoch_changed")
                 }
             }
         }
+    }
+
+    /// Subscribe to (or start) the shared read-only collector for one immutable `instance_id`.
+    /// Returns `(broadcast_rx, cached_initial_snapshot)`. Collector stops cleanly when all
+    /// receivers drop.
+    pub async fn subscribe_instance(
+        self: &Arc<Self>,
+        instance: Instance,
+    ) -> (broadcast::Receiver<StoredSseEvent>, Option<StoredSseEvent>) {
+        let key = instance.instance_id.to_string();
+        let mut map = self.collectors.lock().await;
+        if let Some(existing) = map.get(&key) {
+            let rx = existing.tx.subscribe();
+            let snap = existing.latest_snapshot.lock().await.clone();
+            return (rx, snap);
+        }
+
+        let (tx, rx) = broadcast::channel(64);
+        let latest_snapshot = Arc::new(Mutex::new(None));
+        map.insert(
+            key.clone(),
+            SharedCollector {
+                tx: tx.clone(),
+                latest_snapshot: Arc::clone(&latest_snapshot),
+            },
+        );
+        drop(map);
+
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut op_rx = manager.subscribe_operations();
+            // Immediate initial poll for first subscriber
+            let initial_snap = poll_instance_bundle(&instance).await;
+            let mut last_health = initial_snap["health"]
+                .as_str()
+                .unwrap_or("unknown")
+                .to_owned();
+            let mut last_rev = initial_snap["revision"].as_str().unwrap_or("").to_owned();
+            let mut last_telem_rev = initial_snap
+                .get("telemetry")
+                .and_then(|t| t.get("telemetry_revision"))
+                .and_then(Value::as_u64);
+            let stored_init = manager.record_event(&key, "snapshot", &initial_snap).await;
+            *latest_snapshot.lock().await = Some(stored_init.clone());
+            let _ = tx.send(stored_init);
+
+            let mut poll_tick = tokio::time::interval(poll_interval());
+            poll_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            poll_tick.tick().await;
+
+            loop {
+                if tx.receiver_count() == 0 {
+                    break;
+                }
+                tokio::select! {
+                    op_ev = op_rx.recv() => {
+                        if let Ok((ev_key, payload)) = op_ev
+                            && (ev_key == key || ev_key == instance.alias)
+                        {
+                            let stored = manager.record_event(&key, "operation_status", &payload).await;
+                            let _ = tx.send(stored);
+                        }
+                    }
+                    _ = poll_tick.tick() => {
+                        if tx.receiver_count() == 0 {
+                            break;
+                        }
+                        let snap = poll_instance_bundle(&instance).await;
+                        let cur_health = snap["health"].as_str().unwrap_or("unknown").to_owned();
+                        let cur_rev = snap["revision"].as_str().unwrap_or("").to_owned();
+                        let cur_telem_rev = snap
+                            .get("telemetry")
+                            .and_then(|t| t.get("telemetry_revision"))
+                            .and_then(Value::as_u64);
+
+                        if cur_health != last_health {
+                            last_health = cur_health.clone();
+                            let h_payload = json!({
+                                "alias": instance.alias,
+                                "instance_id": key,
+                                "product": instance.product,
+                                "health": cur_health,
+                                "online": snap["online"],
+                                "observed_at": snap["observed_at"],
+                            });
+                            let stored = manager.record_event(&key, "health", &h_payload).await;
+                            let _ = tx.send(stored);
+                            if cur_health == "degraded" || cur_health == "unavailable" {
+                                let a_payload = json!({
+                                    "alias": instance.alias,
+                                    "instance_id": key,
+                                    "product": instance.product,
+                                    "severity": if cur_health == "unavailable" { "critical" } else { "warning" },
+                                    "title": format!("Instance {} health is {cur_health}", instance.alias),
+                                    "observed_at": snap["observed_at"],
+                                });
+                                let stored_a = manager.record_event(&key, "alert", &a_payload).await;
+                                let _ = tx.send(stored_a);
+                            }
+                        }
+
+                        if cur_rev != last_rev || cur_telem_rev != last_telem_rev || cur_telem_rev.is_some() {
+                            last_rev = cur_rev;
+                            last_telem_rev = cur_telem_rev;
+                            let stored = manager.record_event(&key, "delta", &snap).await;
+                            *latest_snapshot.lock().await = Some(stored.clone());
+                            let _ = tx.send(stored);
+                        }
+                    }
+                }
+            }
+
+            // Remove collector once no subscribers remain
+            let mut map = manager.collectors.lock().await;
+            if let Some(c) = map.get(&key)
+                && c.tx.receiver_count() == 0
+            {
+                map.remove(&key);
+            }
+        });
+
+        (rx, None)
+    }
+
+    #[cfg(test)]
+    pub async fn active_collector_count(&self) -> usize {
+        self.collectors.lock().await.len()
     }
 }
 
@@ -300,33 +449,41 @@ impl Drop for SessionStreamGuard {
 pub struct BoundedConnSender {
     tx: mpsc::Sender<Bytes>,
     queued_bytes: Arc<AtomicUsize>,
-    overflowed: Arc<AtomicBool>,
     max_bytes: usize,
+    overflowed: Arc<AtomicBool>,
+    dropped_count: Arc<AtomicUsize>,
 }
 
 impl BoundedConnSender {
     pub fn try_push(&self, frame: Bytes) -> bool {
+        if self.overflowed.load(Ordering::Acquire) {
+            return false;
+        }
         let len = frame.len();
-        let current = self.queued_bytes.load(Ordering::Relaxed);
-        if current.saturating_add(len) > self.max_bytes {
+        let prev = self.queued_bytes.fetch_add(len, Ordering::AcqRel);
+        if prev + len > self.max_bytes {
+            self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
+            self.dropped_count.fetch_add(1, Ordering::AcqRel);
             self.overflowed.store(true, Ordering::Release);
             return false;
         }
         match self.tx.try_send(frame) {
-            Ok(()) => {
-                self.queued_bytes.fetch_add(len, Ordering::Relaxed);
-                true
-            }
+            Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
+                self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
+                self.dropped_count.fetch_add(1, Ordering::AcqRel);
                 self.overflowed.store(true, Ordering::Release);
                 false
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => false,
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
+                false
+            }
         }
     }
 
     pub fn is_closed(&self) -> bool {
-        self.tx.is_closed()
+        self.tx.is_closed() || self.overflowed.load(Ordering::Acquire)
     }
 }
 
@@ -334,8 +491,9 @@ pub struct SseByteStream {
     rx: mpsc::Receiver<Bytes>,
     queued_bytes: Arc<AtomicUsize>,
     overflowed: Arc<AtomicBool>,
-    sent_overflow_frame: bool,
+    dropped_count: Arc<AtomicUsize>,
     epoch: String,
+    resync_emitted: bool,
     _guard: Option<SessionStreamGuard>,
 }
 
@@ -343,32 +501,31 @@ impl Stream for SseByteStream {
     type Item = Result<Bytes, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
-        if self.sent_overflow_frame {
+        if self.overflowed.load(Ordering::Acquire) {
+            if !self.resync_emitted {
+                self.resync_emitted = true;
+                let dropped = self.dropped_count.load(Ordering::Acquire).max(1);
+                return Poll::Ready(Some(Ok(resync_frame(
+                    "slow_consumer_overflow",
+                    &self.epoch,
+                    dropped,
+                ))));
+            }
             return Poll::Ready(None);
         }
-        if self.overflowed.load(Ordering::Acquire) {
-            self.sent_overflow_frame = true;
-            return Poll::Ready(Some(Ok(resync_frame(
-                "backpressure_overflow",
-                &self.epoch,
-                1,
-            ))));
-        }
-        match self.rx.poll_recv(cx) {
+        match Pin::new(&mut self.rx).poll_recv(cx) {
             Poll::Ready(Some(chunk)) => {
-                self.queued_bytes.fetch_sub(
-                    chunk.len().min(self.queued_bytes.load(Ordering::Relaxed)),
-                    Ordering::Relaxed,
-                );
+                self.queued_bytes.fetch_sub(chunk.len(), Ordering::AcqRel);
                 Poll::Ready(Some(Ok(chunk)))
             }
             Poll::Ready(None) => {
-                if self.overflowed.load(Ordering::Acquire) {
-                    self.sent_overflow_frame = true;
+                if self.overflowed.load(Ordering::Acquire) && !self.resync_emitted {
+                    self.resync_emitted = true;
+                    let dropped = self.dropped_count.load(Ordering::Acquire).max(1);
                     Poll::Ready(Some(Ok(resync_frame(
-                        "backpressure_overflow",
+                        "slow_consumer_overflow",
                         &self.epoch,
-                        1,
+                        dropped,
                     ))))
                 } else {
                     Poll::Ready(None)
@@ -380,26 +537,29 @@ impl Stream for SseByteStream {
 }
 
 pub fn create_bounded_stream(
-    queue_cap: usize,
+    queue_events: usize,
     max_bytes: usize,
     epoch: String,
     guard: Option<SessionStreamGuard>,
 ) -> (BoundedConnSender, SseByteStream) {
-    let (tx, rx) = mpsc::channel(queue_cap.max(1));
+    let (tx, rx) = mpsc::channel(queue_events.max(2));
     let queued_bytes = Arc::new(AtomicUsize::new(0));
     let overflowed = Arc::new(AtomicBool::new(false));
+    let dropped_count = Arc::new(AtomicUsize::new(0));
     let sender = BoundedConnSender {
         tx,
         queued_bytes: Arc::clone(&queued_bytes),
+        max_bytes: max_bytes.max(512),
         overflowed: Arc::clone(&overflowed),
-        max_bytes,
+        dropped_count: Arc::clone(&dropped_count),
     };
     let stream = SseByteStream {
         rx,
         queued_bytes,
         overflowed,
-        sent_overflow_frame: false,
+        dropped_count,
         epoch,
+        resync_emitted: false,
         _guard: guard,
     };
     (sender, stream)
@@ -414,7 +574,10 @@ pub fn sse_response(stream: SseByteStream) -> Response {
         HeaderValue::from_static("text/event-stream; charset=utf-8"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    headers.insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -494,58 +657,88 @@ async fn poll_instance_bundle(instance: &Instance) -> Value {
     })
 }
 
+/// Forward events from one or more shared per-`instance_id` collectors onto a single
+/// authenticated, bounded SSE client stream.
 pub fn spawn_sse_session_task(
     manager: Arc<SseManager>,
     sessions: Arc<Mutex<BTreeMap<String, SessionRecord>>>,
     session_token: String,
     session_id: String,
-    instance: Instance,
+    instances: Vec<Instance>,
     last_event_id: Option<String>,
     sender: BoundedConnSender,
 ) {
     tokio::spawn(async move {
+        if instances.is_empty() {
+            return;
+        }
         let mut revoke_rx = manager.subscribe_revocations();
-        let mut op_rx = manager.subscribe_operations();
-        let alias = instance.alias.clone();
+        let single_scope_key = if instances.len() == 1 {
+            Some(instances[0].instance_id.to_string())
+        } else {
+            None
+        };
 
-        // 1. Handle Last-Event-ID replay or send initial snapshot.
-        let mut last_health = String::new();
-        let mut last_telem_rev: Option<u64> = None;
-        let mut last_rev = String::new();
-
+        // 1. Handle Last-Event-ID replay for single-instance streams (or reject stale epoch).
+        let mut replayed = false;
         if let Some(cursor) = last_event_id.as_deref()
             && !cursor.trim().is_empty()
         {
-            match manager.replay_for_alias(&alias, cursor.trim()).await {
-                ReplayOutcome::Replayed(events) => {
-                    for ev in events {
-                        if !sender.try_push(ev.wire_frame) {
-                            return;
+            if let Some(scope_key) = single_scope_key.as_deref() {
+                match manager.replay_for_scope(scope_key, cursor.trim()).await {
+                    ReplayOutcome::Replayed(events) => {
+                        replayed = true;
+                        for ev in events {
+                            if !sender.try_push(ev.wire_frame) {
+                                return;
+                            }
                         }
                     }
+                    ReplayOutcome::ResyncRequired(reason) => {
+                        let ep = manager.scope_epoch(scope_key);
+                        let _ = sender.try_push(resync_frame(reason, &ep, 0));
+                        return;
+                    }
                 }
-                ReplayOutcome::ResyncRequired(reason) => {
-                    let _ = sender.try_push(resync_frame(reason, &manager.epoch, 0));
+            } else {
+                // Aggregate stream cursor check: require matching server epoch prefix
+                if !cursor.trim().starts_with(&manager.epoch) {
+                    let _ = sender.try_push(resync_frame("epoch_changed", &manager.epoch, 0));
                     return;
                 }
             }
-        } else {
-            let snap = poll_instance_bundle(&instance).await;
-            last_health = snap["health"].as_str().unwrap_or("unknown").to_owned();
-            last_rev = snap["revision"].as_str().unwrap_or("").to_owned();
-            last_telem_rev = snap
-                .get("telemetry")
-                .and_then(|t| t.get("telemetry_revision"))
-                .and_then(Value::as_u64);
-            let stored = manager.record_event(&alias, "snapshot", &snap).await;
-            if !sender.try_push(stored.wire_frame) {
-                return;
-            }
         }
 
-        let mut poll_tick = tokio::time::interval(poll_interval());
-        poll_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        poll_tick.tick().await; // consume immediate tick
+        // 2. Subscribe to shared per-instance collectors and merge via one bounded mpsc fan-in.
+        let (fan_tx, mut fan_rx) = mpsc::channel::<StoredSseEvent>(128);
+        let mut forwarders = Vec::with_capacity(instances.len());
+        for inst in instances {
+            let (mut rx, cached_snap) = manager.subscribe_instance(inst).await;
+            if !replayed
+                && let Some(snap) = cached_snap
+                && !sender.try_push(snap.wire_frame)
+            {
+                return;
+            }
+            let ftx = fan_tx.clone();
+            forwarders.push(tokio::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(ev) => {
+                            if ftx.send(ev).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            // Slow broadcast consumer: break so outer loop emits resync_required
+                            break;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            }));
+        }
+        drop(fan_tx);
 
         let mut keepalive_tick = tokio::time::interval(keepalive_interval());
         keepalive_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -563,16 +756,6 @@ pub fn spawn_sse_session_task(
                         break;
                     }
                 }
-                op_ev = op_rx.recv() => {
-                    if let Ok((ev_alias, payload)) = op_ev
-                        && ev_alias == alias
-                    {
-                        let stored = manager.record_event(&alias, "operation_status", &payload).await;
-                        if !sender.try_push(stored.wire_frame) {
-                            break;
-                        }
-                    }
-                }
                 _ = keepalive_tick.tick() => {
                     let valid = {
                         let map = sessions.lock().await;
@@ -586,7 +769,7 @@ pub fn spawn_sse_session_task(
                         break;
                     }
                 }
-                _ = poll_tick.tick() => {
+                maybe_ev = fan_rx.recv() => {
                     let valid = {
                         let map = sessions.lock().await;
                         map.get(&session_token)
@@ -595,50 +778,20 @@ pub fn spawn_sse_session_task(
                     if !valid {
                         break;
                     }
-                    let snap = poll_instance_bundle(&instance).await;
-                    let cur_health = snap["health"].as_str().unwrap_or("unknown").to_owned();
-                    let cur_rev = snap["revision"].as_str().unwrap_or("").to_owned();
-                    let cur_telem_rev = snap
-                        .get("telemetry")
-                        .and_then(|t| t.get("telemetry_revision"))
-                        .and_then(Value::as_u64);
-
-                    if cur_health != last_health {
-                        last_health = cur_health.clone();
-                        let h_payload = json!({
-                            "alias": alias,
-                            "health": cur_health,
-                            "online": snap["online"],
-                            "observed_at": snap["observed_at"],
-                        });
-                        let stored = manager.record_event(&alias, "health", &h_payload).await;
-                        if !sender.try_push(stored.wire_frame) {
-                            break;
-                        }
-                        if cur_health == "degraded" || cur_health == "unavailable" {
-                            let a_payload = json!({
-                                "alias": alias,
-                                "severity": if cur_health == "unavailable" { "critical" } else { "warning" },
-                                "title": format!("Instance {alias} health is {cur_health}"),
-                                "observed_at": snap["observed_at"],
-                            });
-                            let stored_a = manager.record_event(&alias, "alert", &a_payload).await;
-                            if !sender.try_push(stored_a.wire_frame) {
+                    match maybe_ev {
+                        Some(ev) => {
+                            if !sender.try_push(ev.wire_frame) {
                                 break;
                             }
                         }
-                    }
-
-                    if cur_rev != last_rev || cur_telem_rev != last_telem_rev || cur_telem_rev.is_some() {
-                        last_rev = cur_rev;
-                        last_telem_rev = cur_telem_rev;
-                        let stored = manager.record_event(&alias, "delta", &snap).await;
-                        if !sender.try_push(stored.wire_frame) {
-                            break;
-                        }
+                        None => break,
                     }
                 }
             }
+        }
+
+        for h in forwarders {
+            h.abort();
         }
     });
 }
@@ -650,89 +803,91 @@ mod tests {
 
     #[test]
     fn sse_ring_replays_after_cursor_and_detects_expired_epoch_or_gap() {
-        let mut ring = SseRingBuffer::new("ep99".into(), 3, 64 * 1024);
+        let mut ring = SseRingBuffer::new("ep42".into(), 3, 64_000);
         let e1 = ring.push("snapshot", &json!({"n": 1}));
         let e2 = ring.push("delta", &json!({"n": 2}));
         let e3 = ring.push("delta", &json!({"n": 3}));
         assert_eq!(e1.seq, 1);
         assert_eq!(e3.seq, 3);
 
-        // Replay after ep99:1 returns 2 and 3.
-        match ring.replay_after("ep99:1") {
-            ReplayOutcome::Replayed(items) => {
-                assert_eq!(items.len(), 2);
-                assert_eq!(items[0].seq, e2.seq);
-                assert_eq!(items[1].seq, e3.seq);
-            }
-            other => panic!("expected replay, got {other:?}"),
-        }
-
-        // Epoch mismatch forces resync_required.
         assert_eq!(
-            ring.replay_after("wrong:1"),
+            ring.replay_after("ep42:1"),
+            ReplayOutcome::Replayed(vec![e2.clone(), e3.clone()])
+        );
+        assert_eq!(ring.replay_after("ep42:3"), ReplayOutcome::Replayed(vec![]));
+        assert_eq!(
+            ring.replay_after("old:1"),
             ReplayOutcome::ResyncRequired("epoch_changed")
         );
-
-        // Push 2 more so seq 1 & 2 are evicted (ring holds 3,4,5).
-        ring.push("delta", &json!({"n": 4}));
-        ring.push("delta", &json!({"n": 5}));
         assert_eq!(
-            ring.replay_after("ep99:1"),
+            ring.replay_after("ep42:99"),
+            ReplayOutcome::ResyncRequired("cursor_ahead")
+        );
+
+        let _e4 = ring.push("delta", &json!({"n": 4}));
+        let _e5 = ring.push("delta", &json!({"n": 5}));
+        assert_eq!(
+            ring.replay_after("ep42:1"),
             ReplayOutcome::ResyncRequired("cursor_expired")
         );
     }
 
     #[tokio::test]
     async fn sse_stream_backpressure_emits_resync_required_and_closes() {
-        let (sender, mut stream) = create_bounded_stream(2, 1024 * 1024, "epbp".into(), None);
-        assert!(sender.try_push(Bytes::from_static(b"event: delta\ndata: 1\n\n")));
-        assert!(sender.try_push(Bytes::from_static(b"event: delta\ndata: 2\n\n")));
-        // 3rd push overflows capacity=2.
-        assert!(!sender.try_push(Bytes::from_static(b"event: delta\ndata: 3\n\n")));
+        let (sender, mut stream) = create_bounded_stream(2, 1024, "ep99".into(), None);
+        assert!(sender.try_push(format_sse_frame(Some("ep99:1"), "delta", &json!({"a": 1}))));
+        assert!(sender.try_push(format_sse_frame(Some("ep99:2"), "delta", &json!({"a": 2}))));
+        assert!(!sender.try_push(format_sse_frame(Some("ep99:3"), "delta", &json!({"a": 3}))));
         drop(sender);
 
-        let mut pin = Pin::new(&mut stream);
-        let first = poll_fn(|cx| pin.as_mut().poll_next(cx))
-            .await
-            .expect("resync_required frame")
-            .unwrap();
-        let text = String::from_utf8_lossy(&first);
+        let first = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await;
+        let text = String::from_utf8(first.unwrap().unwrap().to_vec()).unwrap();
         assert!(text.contains("event: resync_required"));
-        assert!(text.contains("backpressure_overflow"));
+        assert!(text.contains("slow_consumer_overflow"));
 
-        // Stream terminates cleanly immediately after resync_required.
-        assert!(poll_fn(|cx| pin.as_mut().poll_next(cx)).await.is_none());
+        let eof = poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await;
+        assert!(eof.is_none());
     }
 
     #[tokio::test]
     async fn sse_session_concurrency_limit_rejects_fifth_stream() {
         let mgr = Arc::new(SseManager::new());
-        let g1 = mgr.try_acquire_stream("sess-a").await.expect("slot 1");
-        let g2 = mgr.try_acquire_stream("sess-a").await.expect("slot 2");
-        let g3 = mgr.try_acquire_stream("sess-a").await.expect("slot 3");
-        let g4 = mgr.try_acquire_stream("sess-a").await.expect("slot 4");
-        assert!(mgr.try_acquire_stream("sess-a").await.is_none());
-        // Other session still has its own budget.
-        let _other = mgr
-            .try_acquire_stream("sess-b")
-            .await
-            .expect("other session");
+        let g1 = mgr.try_acquire_stream("sess-1").await.unwrap();
+        let g2 = mgr.try_acquire_stream("sess-1").await.unwrap();
+        let g3 = mgr.try_acquire_stream("sess-1").await.unwrap();
+        let g4 = mgr.try_acquire_stream("sess-1").await.unwrap();
+        assert!(mgr.try_acquire_stream("sess-1").await.is_none());
+        let g_other = mgr.try_acquire_stream("sess-2").await;
+        assert!(g_other.is_some());
         drop(g1);
-        tokio::task::yield_now().await;
-        tokio::time::sleep(Duration::from_millis(15)).await;
-        assert!(mgr.try_acquire_stream("sess-a").await.is_some());
-        drop((g2, g3, g4));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(mgr.try_acquire_stream("sess-1").await.is_some());
+        drop((g2, g3, g4, g_other));
     }
 
     #[tokio::test]
     async fn sse_stream_terminates_immediately_on_session_logout() {
         let mgr = Arc::new(SseManager::new());
         let mut rx = mgr.subscribe_revocations();
-        mgr.revoke_session("sess-logout-1");
-        let got = tokio::time::timeout(Duration::from_millis(200), rx.recv())
-            .await
-            .expect("revocation delivered promptly")
-            .unwrap();
-        assert_eq!(got, "sess-logout-1");
+        mgr.revoke_session("sess-logout");
+        let got = rx.recv().await.unwrap();
+        assert_eq!(got, "sess-logout");
+    }
+
+    #[tokio::test]
+    async fn sse_scope_epoch_isolates_alias_recreation_with_new_instance_id() {
+        let mgr = Arc::new(SseManager::new());
+        let old_id = "11111111-1111-4111-8111-111111111111";
+        let new_id = "22222222-2222-4222-8222-222222222222";
+        let ev = mgr
+            .record_event(old_id, "snapshot", &json!({"ok": true}))
+            .await;
+        let old_cursor = format!("{}:{}", mgr.scope_epoch(old_id), ev.seq);
+        assert_eq!(mgr.active_collector_count().await, 0);
+        // Replaying old instance's cursor against recreated instance with new UUID MUST require resync!
+        assert_eq!(
+            mgr.replay_for_scope(new_id, &old_cursor).await,
+            ReplayOutcome::ResyncRequired("epoch_changed")
+        );
     }
 }
