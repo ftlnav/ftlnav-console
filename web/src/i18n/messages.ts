@@ -346,7 +346,6 @@ const en = {
   widgetActionAlerts: 'Attention Alerts',
   widgetResourceTelemetry: 'Resource Telemetry',
   // 008A UX, truth states, motion, Flight HUD, federation graph & journal lock
-  telemetryPending008B: 'Live rate & traffic telemetry will be delivered in 008B',
   statusHealthy: 'Healthy',
   statusPartial: 'Partial',
   statusStale: 'Stale',
@@ -365,7 +364,7 @@ const en = {
   sidebarCollapse: 'Collapse sidebar',
   sidebarExpand: 'Expand sidebar',
   fedGraphTitle: 'Federation Control-Plane Graph',
-  fedGraphNotice: 'Static control-plane relationship view (remote peers are read-only observed; live traffic flows arrive in 008B).',
+  fedGraphNotice: 'Control-plane relationship view (remote peers are read-only observed; switch to Data Plane Flow for measured traffic).',
   fedGraphListToggle: 'Table view',
   fedGraphCanvasToggle: 'Graph view',
   fedRemoteReadOnly: 'Observed remote peer (read-only)',
@@ -787,7 +786,6 @@ const zhCN: Record<keyof typeof en, string> = {
   widgetActionAlerts: '需处理告警',
   widgetResourceTelemetry: '内存与资源占用',
   // 008A UX, truth states, motion, Flight HUD, federation graph & journal lock
-  telemetryPending008B: '实时速率与累计流量遥测将在 008B 提供',
   statusHealthy: '正常',
   statusPartial: '部分可用',
   statusStale: '数据陈旧',
@@ -806,7 +804,7 @@ const zhCN: Record<keyof typeof en, string> = {
   sidebarCollapse: '折叠侧栏',
   sidebarExpand: '展开侧栏',
   fedGraphTitle: '联邦控制面关系图',
-  fedGraphNotice: '静态控制面关系视图（远端对等节点为只读观测；实时流量流向将在 008B 提供）。',
+  fedGraphNotice: '控制面关系视图（远端对等节点为只读观测；切换至“数据面流向”可查看实测代理流量）。',
   fedGraphListToggle: '列表视图',
   fedGraphCanvasToggle: '关系图视图',
   fedRemoteReadOnly: '远端对等节点（只读观测）',
