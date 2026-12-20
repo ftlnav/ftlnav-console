@@ -429,6 +429,23 @@ const en = {
   telemetryQualityMissing: 'Missing',
   telemetryQualityStale: 'Stale',
   telemetryQualityUnsupported: 'Unsupported',
+  authorityHubFederated: 'Hub federated attribution',
+  authorityOutpostLocal: 'Outpost local proxy plane',
+  authorityLocalOutpost: 'Local Outpost (authoritative)',
+  resolutionRaw5s: '5s raw',
+  resolutionMinute: '1m',
+  resolutionHour: '1h',
+  resolutionDay: '1d',
+  protocolLabel: 'Protocol',
+  endpointLabel: 'Endpoint',
+  logicalDeviceLabel: 'Logical Device',
+  tableViewLabel: 'Table view',
+  chartViewLabel: 'Chart view',
+  filterEventsPlaceholder: 'Filter events…',
+  detailsLabel: 'Details',
+  warningLabel: 'Warning',
+  criticalLabel: 'Critical',
+  federationPushLabel: 'Federation Push',
 } as const
 
 const zhCN: Record<keyof typeof en, string> = {
@@ -853,6 +870,23 @@ const zhCN: Record<keyof typeof en, string> = {
   telemetryQualityMissing: '暂无样本',
   telemetryQualityStale: '数据陈旧',
   telemetryQualityUnsupported: '不支持',
+  authorityHubFederated: 'Hub 联邦归因统计',
+  authorityOutpostLocal: 'Outpost 本地代理面',
+  authorityLocalOutpost: '本机 Outpost 权威',
+  resolutionRaw5s: '5秒原始',
+  resolutionMinute: '分钟级',
+  resolutionHour: '小时级',
+  resolutionDay: '日级',
+  protocolLabel: '协议',
+  endpointLabel: '端点',
+  logicalDeviceLabel: '逻辑设备',
+  tableViewLabel: '表格视图',
+  chartViewLabel: '图表视图',
+  filterEventsPlaceholder: '筛选事件…',
+  detailsLabel: '详情',
+  warningLabel: '告警',
+  criticalLabel: '严重',
+  federationPushLabel: '联邦遥测上报',
 }
 
 export type ConsoleMessages = Readonly<Record<keyof typeof en, string>>
@@ -909,6 +943,18 @@ export function translateStatus(raw: string, t: ConsoleMessages): string {
       return t.authorityLocal
     case 'remote':
       return t.authorityRemote
+    case 'hub_federated_authorized_attribution':
+      return t.authorityHubFederated
+    case 'outpost_local_proxy_plane':
+      return t.authorityOutpostLocal
+    case 'local_outpost_authoritative':
+      return t.authorityLocalOutpost
+    case 'ok':
+      return t.statusHealthy
+    case 'warning':
+      return t.warningLabel
+    case 'critical':
+      return t.criticalLabel
     case 'unavailable':
       return t.unavailable
     case 'unknown':

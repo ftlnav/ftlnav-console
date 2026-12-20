@@ -692,6 +692,7 @@ export function App() {
                 liveError={sseSnap.data?.telemetry_error ?? null}
                 sseState={sseSnap.connectionState}
                 refreshTick={refreshTick}
+                locale={uiLocale}
                 t={t}
               />
             )}

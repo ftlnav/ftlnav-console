@@ -20,7 +20,7 @@ import {
   type TelemetrySeriesResponse,
   type TelemetrySnapshot,
 } from '../api/client.ts'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 type TimeRangeKey = '1h' | '24h' | '30d' | '365d'
 type RateUnit = 'bytes/s' | 'bits/s'
@@ -33,7 +33,40 @@ interface Props {
   liveError?: string | null
   sseState: LiveConnectionState
   refreshTick: number
+  locale: string
   t: ConsoleMessages
+}
+
+function resolutionLabel(res: 'raw_5s' | 'minute' | 'hour' | 'day', t: ConsoleMessages): string {
+  switch (res) {
+    case 'raw_5s':
+      return t.resolutionRaw5s
+    case 'minute':
+      return t.resolutionMinute
+    case 'hour':
+      return t.resolutionHour
+    case 'day':
+      return t.resolutionDay
+  }
+}
+
+function sseStateLabel(state: LiveConnectionState, t: ConsoleMessages): string {
+  switch (state) {
+    case 'live':
+      return t.sseLive
+    case 'connecting':
+      return t.sseConnecting
+    case 'reconnecting':
+      return t.sseReconnecting
+    case 'stale':
+      return t.sseStale
+    case 'paused':
+      return t.ssePaused
+    case 'unauthorized':
+      return t.sseUnauthorized
+    default:
+      return t.sseClosed
+  }
 }
 
 function qualitySemantic(q?: string): SemanticStatus {
@@ -74,6 +107,7 @@ export function TelemetryView({
   liveError,
   sseState,
   refreshTick,
+  locale,
   t,
 }: Props) {
   const [range, setRange] = useState<TimeRangeKey>('1h')
@@ -261,9 +295,9 @@ export function TelemetryView({
     for (const p of snapshot?.federation_push ?? []) {
       list.push({
         id: `push-${p.pair_id}`,
-        label: `Federation Push (${p.pair_id.slice(0, 8)})`,
+        label: `${t.federationPushLabel} (${p.pair_id.slice(0, 8)})`,
         status: p.status === 'ok' ? 'healthy' : p.status === 'not_supported' ? 'unsupported' : 'warning',
-        statusLabel: p.status,
+        statusLabel: translateStatus(p.status, t),
         summary: `seq=${p.last_pushed_seq} accepted=${p.accepted_total} dup=${p.duplicate_total} rej=${p.rejected_total}`,
         rawCode: p.last_error ?? undefined,
       })
@@ -273,21 +307,25 @@ export function TelemetryView({
 
   const timelineEvents: TimelineEvent[] = useMemo(
     () =>
-      events.map(ev => ({
-        id: ev.id,
-        timestamp: new Date(ev.ts * 1000).toISOString(),
-        category: ev.category,
-        title: ev.title,
-        actor: ev.source,
-        status:
+      events.map(ev => {
+        const st: SemanticStatus =
           ev.severity === 'critical'
             ? 'critical'
             : ev.severity === 'warning'
               ? 'warning'
-              : 'healthy',
-        summary: ev.detail ?? undefined,
-      })),
-    [events],
+              : 'healthy'
+        return {
+          id: ev.id,
+          timestamp: new Date(ev.ts * 1000).toISOString(),
+          category: ev.category,
+          title: ev.title,
+          actor: ev.source,
+          status: st,
+          statusLabel: translateStatus(st, t),
+          summary: ev.detail ?? undefined,
+        }
+      }),
+    [events, t],
   )
 
   if (unsupported || liveError === 'not_supported') {
@@ -361,8 +399,8 @@ export function TelemetryView({
 
       {/* Live Rate & Cumulative KPI Row */}
       <HudFrame
-        title={`${instance.name ?? instance.alias} · ${instance.product.toUpperCase()} (${resolution})`}
-        subtitle={`SSE: ${sseState} · rev ${snapshot?.telemetry_revision ?? 0}`}
+        title={`${instance.name ?? instance.alias} · ${instance.product.toUpperCase()} (${resolutionLabel(resolution, t)})`}
+        subtitle={`${sseStateLabel(sseState, t)} · rev ${snapshot?.telemetry_revision ?? 0}`}
         status={qualitySemantic(snapshot?.quality)}
         statusLabel={qualityLabel(snapshot?.quality, t)}
       >
@@ -387,14 +425,14 @@ export function TelemetryView({
           />
           <MetricCard
             label={`${t.windowTotalTraffic} (${range})`}
-            value={windowTotals ? formatUnitValue(windowTotals.total, 'bytes') : null}
+            value={windowTotals ? formatUnitValue(windowTotals.total, 'bytes', locale) : null}
             status={windowTotals ? 'healthy' : 'unknown'}
             statusLabel={
               windowTotals
-                ? `↑ ${formatUnitValue(windowTotals.upload, 'bytes')} · ↓ ${formatUnitValue(windowTotals.download, 'bytes')}`
+                ? `↑ ${formatUnitValue(windowTotals.upload, 'bytes', locale)} · ↓ ${formatUnitValue(windowTotals.download, 'bytes', locale)}`
                 : t.telemetryQualityMissing
             }
-            source={snapshot?.authority ?? instance.product}
+            source={translateStatus(snapshot?.authority ?? instance.product, t)}
           />
         </DetailGrid>
         <SegmentedGauge
@@ -402,7 +440,7 @@ export function TelemetryView({
           ratio={storageRatio}
           valueText={
             storage
-              ? `${formatUnitValue(storage.total_bytes, 'bytes')} / ${formatUnitValue(storage.max_storage_bytes, 'bytes')}`
+              ? `${formatUnitValue(storage.total_bytes, 'bytes', locale)} / ${formatUnitValue(storage.max_storage_bytes, 'bytes', locale)}`
               : '—'
           }
           status={storage?.watermark_exceeded ? 'warning' : 'healthy'}
@@ -413,7 +451,7 @@ export function TelemetryView({
       <article className="panel" data-testid="telemetry-chart-panel">
         <div className="panel-toolbar">
           <label className="compact-select">
-            <span>Protocol</span>
+            <span>{t.protocolLabel}</span>
             <select value={protocolFilter} onChange={e => setProtocolFilter(e.target.value)}>
               <option value="">{t.telemetryFilterAll}</option>
               <option value="hysteria2">Hysteria2</option>
@@ -422,7 +460,7 @@ export function TelemetryView({
           </label>
           {(snapshot?.by_endpoint?.length ?? 0) > 0 && (
             <label className="compact-select">
-              <span>Endpoint</span>
+              <span>{t.endpointLabel}</span>
               <select value={endpointFilter} onChange={e => setEndpointFilter(e.target.value)}>
                 <option value="">{t.telemetryFilterAll}</option>
                 {(snapshot?.by_endpoint ?? []).map(ep => (
@@ -435,7 +473,7 @@ export function TelemetryView({
           )}
           {isHub && (snapshot?.by_user?.length ?? 0) > 0 && (
             <label className="compact-select">
-              <span>User</span>
+              <span>{t.userLabel}</span>
               <select value={userFilter} onChange={e => setUserFilter(e.target.value)}>
                 <option value="">{t.telemetryFilterAll}</option>
                 {(snapshot?.by_user ?? []).map(u => (
@@ -449,9 +487,12 @@ export function TelemetryView({
         </div>
 
         <TimeSeriesChart
-          title={`${t.telemetryTitle} (${range} · ${resolution})`}
+          title={`${t.telemetryTitle} (${range} · ${resolutionLabel(resolution, t)})`}
           series={chartSeries}
+          locale={locale}
           emptyTitle={t.telemetryNoData}
+          tableToggleLabel={t.tableViewLabel}
+          chartToggleLabel={t.chartViewLabel}
         />
       </article>
 
@@ -460,33 +501,34 @@ export function TelemetryView({
         <article className="panel">
           <h2>{t.telemetryByProtocol}</h2>
           <DataTable<TelemetryBreakdownRow>
+            density="compact"
             rows={snapshot?.by_protocol ?? []}
             getRowId={r => r.protocol ?? 'unknown'}
             emptyTitle={t.telemetryNoData}
             columns={[
-              { id: 'proto', header: 'Protocol', render: r => <code>{r.protocol}</code>, sortValue: r => r.protocol ?? '' },
+              { id: 'proto', header: t.protocolLabel, render: r => <code>{r.protocol}</code>, sortValue: r => r.protocol ?? '' },
               {
                 id: 'up_rate',
                 header: t.rateUpload,
-                render: r => formatUnitValue(r.upload_bps * unitMult, rateUnitStr),
+                render: r => formatUnitValue(r.upload_bps * unitMult, rateUnitStr, locale),
                 sortValue: r => r.upload_bps,
               },
               {
                 id: 'dn_rate',
                 header: t.rateDownload,
-                render: r => formatUnitValue(r.download_bps * unitMult, rateUnitStr),
+                render: r => formatUnitValue(r.download_bps * unitMult, rateUnitStr, locale),
                 sortValue: r => r.download_bps,
               },
               {
                 id: 'up_24h',
                 header: '↑ 24h',
-                render: r => formatUnitValue(r.upload_bytes_24h, 'bytes'),
+                render: r => formatUnitValue(r.upload_bytes_24h, 'bytes', locale),
                 sortValue: r => r.upload_bytes_24h,
               },
               {
                 id: 'dn_24h',
                 header: '↓ 24h',
-                render: r => formatUnitValue(r.download_bytes_24h, 'bytes'),
+                render: r => formatUnitValue(r.download_bytes_24h, 'bytes', locale),
                 sortValue: r => r.download_bytes_24h,
               },
             ]}
@@ -496,13 +538,14 @@ export function TelemetryView({
         <article className="panel">
           <h2>{t.telemetryByEndpoint}</h2>
           <DataTable<TelemetryBreakdownRow>
+            density="compact"
             rows={snapshot?.by_endpoint ?? []}
             getRowId={r => r.endpoint_id ?? 'unknown'}
             emptyTitle={t.telemetryNoData}
             columns={[
               {
                 id: 'ep',
-                header: 'Endpoint',
+                header: t.endpointLabel,
                 render: r => (
                   <span>
                     <code>{r.endpoint_id?.slice(0, 12)}</code>{' '}
@@ -514,13 +557,13 @@ export function TelemetryView({
               {
                 id: 'up_24h',
                 header: '↑ 24h',
-                render: r => formatUnitValue(r.upload_bytes_24h, 'bytes'),
+                render: r => formatUnitValue(r.upload_bytes_24h, 'bytes', locale),
                 sortValue: r => r.upload_bytes_24h,
               },
               {
                 id: 'dn_24h',
                 header: '↓ 24h',
-                render: r => formatUnitValue(r.download_bytes_24h, 'bytes'),
+                render: r => formatUnitValue(r.download_bytes_24h, 'bytes', locale),
                 sortValue: r => r.download_bytes_24h,
               },
             ]}
@@ -533,13 +576,14 @@ export function TelemetryView({
           <article className="panel">
             <h2>{t.telemetryByUser}</h2>
             <DataTable<TelemetryBreakdownRow>
+              density="compact"
               rows={snapshot?.by_user ?? []}
               getRowId={r => r.user_id ?? 'unknown'}
               emptyTitle={t.telemetryNoData}
               columns={[
-                { id: 'user', header: 'User', render: r => r.user_name ?? r.user_id?.slice(0, 10), sortValue: r => r.user_name ?? '' },
-                { id: 'up_24h', header: '↑ 24h', render: r => formatUnitValue(r.upload_bytes_24h, 'bytes'), sortValue: r => r.upload_bytes_24h },
-                { id: 'dn_24h', header: '↓ 24h', render: r => formatUnitValue(r.download_bytes_24h, 'bytes'), sortValue: r => r.download_bytes_24h },
+                { id: 'user', header: t.userLabel, render: r => r.user_name ?? r.user_id?.slice(0, 10), sortValue: r => r.user_name ?? '' },
+                { id: 'up_24h', header: '↑ 24h', render: r => formatUnitValue(r.upload_bytes_24h, 'bytes', locale), sortValue: r => r.upload_bytes_24h },
+                { id: 'dn_24h', header: '↓ 24h', render: r => formatUnitValue(r.download_bytes_24h, 'bytes', locale), sortValue: r => r.download_bytes_24h },
               ]}
             />
           </article>
@@ -548,13 +592,14 @@ export function TelemetryView({
             <h2>{t.telemetryByDevice}</h2>
             <p className="muted-text">{t.attributionScopeLogical}</p>
             <DataTable<TelemetryBreakdownRow>
+              density="compact"
               rows={snapshot?.by_device ?? []}
               getRowId={r => r.device_id ?? 'unknown'}
               emptyTitle={t.telemetryNoData}
               columns={[
                 {
                   id: 'dev',
-                  header: 'Logical Device',
+                  header: t.logicalDeviceLabel,
                   render: r => (
                     <span>
                       <strong>{r.device_name ?? r.device_id?.slice(0, 10)}</strong>{' '}
@@ -563,13 +608,13 @@ export function TelemetryView({
                   ),
                   sortValue: r => r.device_name ?? '',
                 },
-                { id: 'up_24h', header: '↑ 24h', render: r => formatUnitValue(r.upload_bytes_24h, 'bytes'), sortValue: r => r.upload_bytes_24h },
-                { id: 'dn_24h', header: '↓ 24h', render: r => formatUnitValue(r.download_bytes_24h, 'bytes'), sortValue: r => r.download_bytes_24h },
+                { id: 'up_24h', header: '↑ 24h', render: r => formatUnitValue(r.upload_bytes_24h, 'bytes', locale), sortValue: r => r.upload_bytes_24h },
+                { id: 'dn_24h', header: '↓ 24h', render: r => formatUnitValue(r.download_bytes_24h, 'bytes', locale), sortValue: r => r.download_bytes_24h },
               ]}
             />
             {snapshot?.unattributed_bytes_24h && snapshot.unattributed_bytes_24h.total > 0 && (
               <div className="banner info">
-                {t.telemetryUnattributed}: {formatUnitValue(snapshot.unattributed_bytes_24h.total, 'bytes')}
+                {t.telemetryUnattributed}: {formatUnitValue(snapshot.unattributed_bytes_24h.total, 'bytes', locale)}
               </div>
             )}
           </article>
@@ -578,8 +623,26 @@ export function TelemetryView({
 
       {/* Diagnostics + Telemetry Events */}
       <div className="split-grid">
-        <DiagnosticsPanel title={t.telemetryStorageTitle} checks={diagChecks} rawPayload={storage} />
-        <EventTimeline title={t.hudEventsTitle} events={timelineEvents} emptyTitle={t.telemetryNoData} />
+        <DiagnosticsPanel
+          title={t.telemetryStorageTitle}
+          checks={diagChecks}
+          rawPayload={storage}
+          rawLabel={t.rawDiagnosticsLabel}
+        />
+        <EventTimeline
+          title={t.hudEventsTitle}
+          events={timelineEvents}
+          emptyTitle={t.telemetryNoData}
+          filterPlaceholder={t.filterEventsPlaceholder}
+          detailsLabel={t.detailsLabel}
+          statusFilterLabels={{
+            all: t.telemetryFilterAll,
+            healthy: t.statusHealthy,
+            warning: t.warningLabel,
+            critical: t.criticalLabel,
+            unknown: t.unknown,
+          }}
+        />
       </div>
     </section>
   )
