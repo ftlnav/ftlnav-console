@@ -5,6 +5,7 @@ mod audit;
 mod lifecycle;
 mod registry;
 mod session;
+mod sse;
 
 use crate::{
     adapter::{V2Error, call_v2, probe_instance, read_snapshot_v1},
@@ -15,6 +16,10 @@ use crate::{
     session::{
         LoginState, Role, SESSION_LIFE, SessionRecord, csrf_ok, headers_ok, local_host,
         lookup_session, random_hex, session_cookie,
+    },
+    sse::{
+        MAX_CONN_QUEUE_BYTES, SseManager, conn_queue_capacity, create_bounded_stream,
+        spawn_sse_session_task, sse_response,
     },
 };
 use anyhow::{Context, Result, ensure};
@@ -82,6 +87,7 @@ struct Shared {
     preferences: Arc<Mutex<PreferenceStore>>,
     audit: Arc<Mutex<AuditLog>>,
     local_plans: Arc<Mutex<BTreeMap<String, LocalPlan>>>,
+    sse: Arc<SseManager>,
 }
 
 fn new_request_id() -> String {
@@ -413,7 +419,9 @@ async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Resp
                 "valid CSRF token required to terminate session",
             );
         }
-        sessions.remove(token);
+        if let Some(removed) = sessions.remove(token) {
+            state.sse.revoke_session(&removed.session_id);
+        }
     }
     let mut response = json_ok(&req_id, json!({"authenticated": false}));
     response.headers_mut().insert(
@@ -1125,14 +1133,25 @@ async fn operations_commit(
                 actor_id: rec.actor_id,
                 alias: instance.alias.clone(),
                 instance_id: instance.instance_id.to_string(),
-                action: action_str,
+                action: action_str.clone(),
                 plan_id: Some(plan_id),
-                operation_id: op_id,
+                operation_id: op_id.clone(),
                 revision_before: rev_before,
-                revision_after: rev_after,
-                outcome: op_state,
+                revision_after: rev_after.clone(),
+                outcome: op_state.clone(),
                 error_code: err_code,
             });
+            state.sse.publish_operation_status(
+                &instance.alias,
+                json!({
+                    "alias": instance.alias,
+                    "operation_id": op_id,
+                    "action": action_str,
+                    "state": op_state,
+                    "revision_after": rev_after,
+                    "observed_at": ok.observed_at,
+                }),
+            );
             json_ok(
                 &req_id,
                 json!({
@@ -1231,6 +1250,233 @@ async fn operations_delivery(
         }
         Err(err) => map_v2_error(&req_id, err),
     }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct TelemetrySeriesQuery {
+    #[serde(default)]
+    resolution: Option<String>,
+    #[serde(default)]
+    from_ts: Option<i64>,
+    #[serde(default)]
+    to_ts: Option<i64>,
+    #[serde(default)]
+    endpoint_id: Option<String>,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    authorization_id: Option<String>,
+    #[serde(default)]
+    user_id: Option<String>,
+    #[serde(default)]
+    device_id: Option<String>,
+    #[serde(default)]
+    subscription_id: Option<String>,
+    #[serde(default)]
+    max_points: Option<usize>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct TelemetryEventsQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct SseStreamQuery {
+    #[serde(default)]
+    alias: Option<String>,
+    #[serde(default)]
+    last_event_id: Option<String>,
+}
+
+async fn telemetry_capabilities(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_v2_read(
+        &state,
+        &headers,
+        &alias,
+        "telemetry.capabilities",
+        json!({}),
+    )
+    .await
+}
+
+async fn telemetry_snapshot(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_v2_read(&state, &headers, &alias, "telemetry.snapshot", json!({})).await
+}
+
+async fn telemetry_series(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    Query(q): Query<TelemetrySeriesQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    if let Some(res) = q.resolution.as_deref()
+        && !matches!(res, "raw_5s" | "minute" | "hour" | "day")
+    {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "resolution must be one of raw_5s, minute, hour, day",
+        );
+    }
+    if let Some(proto) = q.protocol.as_deref()
+        && !matches!(proto, "hysteria2" | "vless_reality")
+    {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "protocol must be hysteria2 or vless_reality",
+        );
+    }
+    if let (Some(from_ts), Some(to_ts)) = (q.from_ts, q.to_ts)
+        && from_ts > to_ts
+    {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "from_ts must not exceed to_ts",
+        );
+    }
+    let mut params = serde_json::Map::new();
+    if let Some(v) = q.resolution {
+        params.insert("resolution".into(), Value::String(v));
+    }
+    if let Some(v) = q.from_ts {
+        params.insert("from_ts".into(), json!(v));
+    }
+    if let Some(v) = q.to_ts {
+        params.insert("to_ts".into(), json!(v));
+    }
+    if let Some(v) = q.endpoint_id {
+        params.insert("endpoint_id".into(), Value::String(v));
+    }
+    if let Some(v) = q.protocol {
+        params.insert("protocol".into(), Value::String(v));
+    }
+    if let Some(v) = q.authorization_id {
+        params.insert("authorization_id".into(), Value::String(v));
+    }
+    if let Some(v) = q.user_id {
+        params.insert("user_id".into(), Value::String(v));
+    }
+    if let Some(v) = q.device_id {
+        params.insert("device_id".into(), Value::String(v));
+    }
+    if let Some(v) = q.subscription_id {
+        params.insert("subscription_id".into(), Value::String(v));
+    }
+    if let Some(v) = q.max_points {
+        params.insert("max_points".into(), json!(v.clamp(1, 720)));
+    }
+    proxy_v2_read(
+        &state,
+        &headers,
+        &alias,
+        "telemetry.series",
+        Value::Object(params),
+    )
+    .await
+}
+
+async fn telemetry_events(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    Query(q): Query<TelemetryEventsQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    proxy_v2_read(
+        &state,
+        &headers,
+        &alias,
+        "telemetry.events",
+        json!({"limit": limit}),
+    )
+    .await
+}
+
+async fn sse_stream_handler(
+    State(state): State<Shared>,
+    Query(q): Query<SseStreamQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::GET, false, false, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let Some(session_token) = session_cookie(&headers).map(ToOwned::to_owned) else {
+        return json_err(
+            StatusCode::UNAUTHORIZED,
+            &req_id,
+            "unauthorized",
+            "active operator session required",
+        );
+    };
+    let alias = match q.alias {
+        Some(a) if !a.is_empty() => a,
+        _ => match state.instances.keys().next() {
+            Some(first) => first.clone(),
+            None => {
+                return json_err(
+                    StatusCode::NOT_FOUND,
+                    &req_id,
+                    "no_instances",
+                    "no registered instances available for SSE stream",
+                );
+            }
+        },
+    };
+    let instance = match get_instance(&state, &alias, &req_id) {
+        Ok(i) => i.clone(),
+        Err(resp) => return resp,
+    };
+    let Some(guard) = state.sse.try_acquire_stream(&rec.session_id).await else {
+        return json_err(
+            StatusCode::TOO_MANY_REQUESTS,
+            &req_id,
+            "rate_limited",
+            "too many concurrent event streams for this session (max 4)",
+        );
+    };
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .map(ToOwned::to_owned)
+        .or(q.last_event_id);
+
+    let (sender, stream) = create_bounded_stream(
+        conn_queue_capacity(),
+        MAX_CONN_QUEUE_BYTES,
+        state.sse.epoch.clone(),
+        Some(guard),
+    );
+    spawn_sse_session_task(
+        Arc::clone(&state.sse),
+        Arc::clone(&state.sessions),
+        session_token,
+        rec.session_id,
+        instance,
+        last_event_id,
+        sender,
+    );
+    sse_response(stream)
 }
 
 async fn origin_guard(State(state): State<Shared>, req: Request, next: Next) -> Response {
@@ -1339,6 +1585,23 @@ fn build_router(shared: Shared) -> Router {
             "/api/v1/instances/{alias}/diagnostics",
             get(|s, p, q, h| list_endpoint(s, p, q, h, "diagnostics.summary")),
         )
+        .route(
+            "/api/v1/instances/{alias}/telemetry/capabilities",
+            get(telemetry_capabilities),
+        )
+        .route(
+            "/api/v1/instances/{alias}/telemetry/snapshot",
+            get(telemetry_snapshot),
+        )
+        .route(
+            "/api/v1/instances/{alias}/telemetry/series",
+            get(telemetry_series),
+        )
+        .route(
+            "/api/v1/instances/{alias}/telemetry/events",
+            get(telemetry_events),
+        )
+        .route("/api/v1/events/stream", get(sse_stream_handler))
         .route("/api/v1/instances/{alias}/audit", get(instance_audit))
         .route(
             "/api/v1/instances/{alias}/operations/plan",
@@ -1396,6 +1659,7 @@ async fn main() -> Result<()> {
         preferences: Arc::new(Mutex::new(PreferenceStore::open(&state_dir))),
         audit: Arc::new(Mutex::new(AuditLog::open(&state_dir))),
         local_plans: Arc::new(Mutex::new(BTreeMap::new())),
+        sse: Arc::new(SseManager::new()),
     };
     let app = build_router(shared);
     let listener = TcpListener::bind(options.listen)

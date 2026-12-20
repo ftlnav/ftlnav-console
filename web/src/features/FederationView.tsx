@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Link, Plus, ShieldOff, XCircle } from 'lucide-react'
+import { formatUnitValue } from '@dashboard-collections/framework/charts'
 import { GraphView, type GraphEdge, type GraphNode } from '@dashboard-collections/framework/graph'
 import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
-import { api, ApiError, type InstanceSummary } from '../api/client.ts'
+import { api, ApiError, type InstanceSummary, type TelemetrySnapshot } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
+  telemetrySnapshot?: TelemetrySnapshot | null
   canWrite: boolean
   effectiveMotion?: 'off' | 'standard'
   refreshTick: number
@@ -15,7 +17,16 @@ interface Props {
   onPlan: (req: PendingOperationRequest) => void
 }
 
-export function FederationView({ instance, canWrite, effectiveMotion = 'standard', refreshTick, t, onPlan }: Props) {
+export function FederationView({
+  instance,
+  telemetrySnapshot,
+  canWrite,
+  effectiveMotion = 'standard',
+  refreshTick,
+  t,
+  onPlan,
+}: Props) {
+  const [plane, setPlane] = useState<'control' | 'data'>('control')
   const [pairs, setPairs] = useState<Record<string, unknown>[]>([])
   const [invitations, setInvitations] = useState<Record<string, unknown>[]>([])
   const [grants, setGrants] = useState<Record<string, unknown>[]>([])
@@ -74,6 +85,63 @@ export function FederationView({ instance, canWrite, effectiveMotion = 'standard
   }, [instance.alias, instance.state, refreshTick])
 
   const { fedNodes, fedEdges } = useMemo(() => {
+    if (plane === 'data') {
+      const liveUp = telemetrySnapshot?.rates_bps?.upload ?? null
+      const liveDown = telemetrySnapshot?.rates_bps?.download ?? null
+      const totalRate = (liveUp ?? 0) + (liveDown ?? 0)
+      const measured = telemetrySnapshot?.quality === 'measured' && totalRate > 0
+      const flow = measured ? Math.max(1, Math.round(totalRate)) : 0
+      const quality = telemetrySnapshot?.quality === 'measured' ? 'measured' : telemetrySnapshot?.quality === 'stale' ? 'stale' : 'missing'
+      const rateLbl =
+        liveUp !== null || liveDown !== null
+          ? `↑ ${formatUnitValue(liveUp ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDown ?? 0, 'bytes/s')}`
+          : t.telemetryQualityMissing
+      const nodes: GraphNode[] = [
+        { id: 'fed-client', label: t.graphClientNode, kind: 'CLIENT', status: measured ? 'healthy' : 'unknown' },
+        { id: 'fed-egress', label: t.graphEgressNode, kind: 'EGRESS', status: measured ? 'healthy' : 'unknown' },
+      ]
+      const edges: GraphEdge[] = []
+      if (!isHub) {
+        nodes.push({
+          id: `local-${instance.alias}`,
+          label: instance.name ?? instance.alias,
+          kind: 'OUTPOST',
+          status: instance.state === 'online' ? 'healthy' : 'warning',
+          badge: t.authorityLocal,
+        })
+        edges.push(
+          { id: 'd-in', from: 'fed-client', to: `local-${instance.alias}`, directed: true, kind: 'data', status: measured ? 'healthy' : 'unknown', label: rateLbl, flow, quality },
+          { id: 'd-out', from: `local-${instance.alias}`, to: 'fed-egress', directed: true, kind: 'data', status: measured ? 'healthy' : 'unknown', label: t.graphEgressNode, flow, quality },
+        )
+        for (const p of pairs) {
+          const id = String(p.local_id ?? p.pair_id ?? '')
+          const peerId = String(p.hub_id ?? '')
+          nodes.push({ id: `pair-${id}`, label: `Hub ${peerId.slice(0, 10)}`, kind: 'HUB', status: String(p.status) === 'active' ? 'healthy' : 'warning', subtitle: t.graphPlaneControl, badge: t.authorityRemote })
+          edges.push({ id: `c-${id}`, from: `pair-${id}`, to: `local-${instance.alias}`, directed: true, kind: 'control', status: 'info', label: t.graphPlaneControl, flow: 0 })
+        }
+      } else {
+        nodes.push({
+          id: `local-${instance.alias}`,
+          label: instance.name ?? instance.alias,
+          kind: 'HUB',
+          status: instance.state === 'online' ? 'healthy' : 'warning',
+          subtitle: t.graphPlaneControl,
+          badge: t.authorityLocal,
+        })
+        for (const p of pairs) {
+          const id = String(p.pair_id ?? '')
+          const peerId = String(p.outpost_id ?? '')
+          const active = String(p.status) === 'active'
+          nodes.push({ id: `pair-${id}`, label: `Outpost ${peerId.slice(0, 10)}`, kind: 'OUTPOST', status: active ? 'healthy' : 'warning', badge: t.authorityRemote })
+          edges.push(
+            { id: `d-in-${id}`, from: 'fed-client', to: `pair-${id}`, directed: true, kind: 'data', status: measured && active ? 'healthy' : 'unknown', label: rateLbl, flow: active ? flow : 0, quality },
+            { id: `d-out-${id}`, from: `pair-${id}`, to: 'fed-egress', directed: true, kind: 'data', status: measured && active ? 'healthy' : 'unknown', label: t.graphEgressNode, flow: active ? flow : 0, quality },
+            { id: `c-${id}`, from: `local-${instance.alias}`, to: `pair-${id}`, directed: true, kind: 'control', status: active ? 'healthy' : 'warning', label: t.graphPlaneControl, flow: 0 },
+          )
+        }
+      }
+      return { fedNodes: nodes, fedEdges: edges }
+    }
     const nodes: GraphNode[] = [
       {
         id: `local-${instance.alias}`,
@@ -114,7 +182,7 @@ export function FederationView({ instance, canWrite, effectiveMotion = 'standard
       })
     }
     return { fedNodes: nodes, fedEdges: edges }
-  }, [instance, pairs, isHub, t])
+  }, [instance, pairs, isHub, plane, telemetrySnapshot, t])
 
   return (
     <section className="page-section" aria-labelledby="fed-heading">
@@ -151,10 +219,30 @@ export function FederationView({ instance, canWrite, effectiveMotion = 'standard
         </div>
       )}
 
-      {/* Static Control-Plane Federation Graph synced with Pairs Table */}
+      {/* Control Plane / Data Plane Federation Graph synced with Pairs Table */}
       <div data-testid="federation-graph-section">
+        <div className="panel-toolbar">
+          <div className="btn-group" role="group" aria-label="Federation graph plane">
+            <button
+              type="button"
+              className={`btn small ${plane === 'control' ? 'primary' : 'ghost'}`}
+              data-testid="fed-plane-control"
+              onClick={() => setPlane('control')}
+            >
+              {t.graphPlaneControl}
+            </button>
+            <button
+              type="button"
+              className={`btn small ${plane === 'data' ? 'primary' : 'ghost'}`}
+              data-testid="fed-plane-data"
+              onClick={() => setPlane('data')}
+            >
+              {t.graphPlaneData}
+            </button>
+          </div>
+        </div>
         <GraphView
-          title={t.fedGraphTitle}
+          title={plane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
           nodes={fedNodes}
           edges={fedEdges}
           selectedNodeId={selectedPairKey ? `pair-${selectedPairKey}` : null}
@@ -164,11 +252,12 @@ export function FederationView({ instance, canWrite, effectiveMotion = 'standard
             }
           }}
           motion={effectiveMotion}
-          notice={t.fedGraphNotice}
+          notice={plane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
           listToggleLabel={t.fedGraphListToggle}
           graphToggleLabel={t.fedGraphCanvasToggle}
           legend={[
-            { label: `${t.active} Grant`, kind: 'dashed', status: 'healthy' },
+            { label: t.graphPlaneData, kind: 'solid', status: 'healthy' },
+            { label: `${t.active} Grant`, kind: 'dashed', status: 'info' },
             { label: t.statusPending, kind: 'dashed', status: 'warning' },
             { label: t.revoked, kind: 'dashed', status: 'critical' },
           ]}

@@ -1,6 +1,6 @@
 [package]
 name = "ftlnav-console"
-version = "0.1.0-alpha.4"
+version = "0.2.0-alpha.1"
 edition = "2024"
 rust-version = "1.100.1"
 license = "Apache-2.0"
@@ -8,7 +8,9 @@ license = "Apache-2.0"
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+bytes = "1"
 clap = { version = "4", features = ["derive"] }
+futures-core = "0.3"
 getrandom = "0.3"
 hex = "0.4"
 libc = "0.2"
