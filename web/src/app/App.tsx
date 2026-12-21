@@ -929,7 +929,7 @@ export function App() {
         {/* Combined-mode Hub Policy Explain Verification Drawer triggered from Outpost Live Flows */}
         <Drawer
           open={Boolean(explainDrawer)}
-          size="md"
+          size="lg"
           title={
             explainDrawer
               ? `${t.liveFlowsExplainDrawerTitle} · ${explainDrawer.targetHost}`
@@ -1047,6 +1047,16 @@ export function App() {
                     steps={steps}
                     edges={edges}
                     terminal={terminal}
+                    statusLabels={{
+                      evaluated: t.stepStatusEvaluated,
+                      matched: t.stepStatusMatched,
+                      not_matched: t.stepStatusNotMatched,
+                      skipped: t.stepStatusSkipped,
+                      disabled: t.stepStatusDisabled,
+                      not_evaluated: t.stepStatusNotEvaluated,
+                      unknown: t.stepStatusUnknown,
+                      partial: t.stepStatusPartial,
+                    }}
                     listToggleLabel={t.routingFlowListToggle}
                     diagramToggleLabel={t.routingFlowDiagramToggle}
                     inspectorTitle={t.routingFlowInspectorTitle}

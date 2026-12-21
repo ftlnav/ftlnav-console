@@ -901,6 +901,68 @@
     gap: 10px;
     min-width: 0;
   }
+  .dc-drawer.dc-drawer-lg {
+    width: min(780px, 94vw);
+    max-width: 94vw;
+  }
+  .dc-table-toolbar label,
+  .dc-table-filter-label {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .live-flow-card-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .live-flow-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-card-radius, 6px);
+    background: color-mix(in srgb, var(--dc-accent) 3%, var(--dc-panel));
+    min-width: 0;
+  }
+  .live-flow-card-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+  .live-flow-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .live-flow-card-explain {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .live-flow-card-target {
+    font-size: 0.86rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .live-flow-card-auth {
+    font-size: 0.78rem;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .live-flow-card-pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 4px;
+  }
   .routing-sim-bar {
     display: flex;
     flex-wrap: wrap;
