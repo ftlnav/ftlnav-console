@@ -56,6 +56,25 @@ function formatCountdown(secs?: number | null): string {
   return m > 0 ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`
 }
 
+function useCompactCards(compactDrawer: boolean): boolean {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)').matches
+      : false,
+  )
+  useEffect(() => {
+    if (compactDrawer || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const mq = window.matchMedia('(max-width: 768px)')
+    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches)
+    setNarrow(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [compactDrawer])
+  return compactDrawer || narrow
+}
+
 export function LiveFlowsView({
   instance,
   allInstances = [],
@@ -65,6 +84,8 @@ export function LiveFlowsView({
   t,
   onExplainInHub,
 }: Props) {
+  const useCardList = useCompactCards(compactDrawer)
+  const [cardPage, setCardPage] = useState(0)
   const [snapshot, setSnapshot] = useState<LiveFlowSnapshot | null>(null)
   const [events, setEvents] = useState<LiveFlowEvent[]>([])
   const [paused, setPaused] = useState(false)
@@ -414,6 +435,13 @@ export function LiveFlowsView({
         ? t.liveFlowsEmptyWaiting
         : t.liveFlowsEmptyIdle
 
+  const cardPageSize = compactDrawer ? 12 : 20
+  const totalCardPages = Math.max(1, Math.ceil(filteredEvents.length / cardPageSize))
+  const clampedCardPage = Math.min(cardPage, totalCardPages - 1)
+  const pagedCardEvents = useCardList
+    ? filteredEvents.slice(clampedCardPage * cardPageSize, (clampedCardPage + 1) * cardPageSize)
+    : []
+
   return (
     <section
       className={compactDrawer ? 'live-flows-drawer-body' : 'page-section'}
@@ -551,16 +579,99 @@ export function LiveFlowsView({
       </article>
 
       <article className="panel" data-testid="live-flows-table-panel">
-        <DataTable<LiveFlowEvent>
-          rows={filteredEvents}
-          columns={columns}
-          getRowId={e => String(e.seq)}
-          density="compact"
-          pageSize={compactDrawer ? 12 : 25}
-          prevLabel={t.prevPageBtn}
-          nextLabel={t.nextPageBtn}
-          emptyTitle={emptyMessage}
-        />
+        {useCardList ? (
+          pagedCardEvents.length === 0 ? (
+            <div className="empty-state" role="status">
+              {emptyMessage}
+            </div>
+          ) : (
+            <div className="live-flow-card-list" data-testid="live-flows-card-list">
+              {pagedCardEvents.map(e => {
+                const aid = e.authorization_id ?? ''
+                const enrich = aid ? authMap[aid] : undefined
+                const hostDisplay = `${masked ? maskHost(e.target_host) : e.target_host}:${e.target_port}`
+                return (
+                  <div key={String(e.seq)} className="live-flow-card">
+                    <div className="live-flow-card-top">
+                      <div className="live-flow-card-meta">
+                        <code className="nowrap-cell">{e.observed_at.slice(11, 19) || e.observed_at}</code>
+                        <span className="pill nowrap-cell">
+                          {e.protocol} / {e.network.toUpperCase()}
+                        </span>
+                        <span
+                          className={`pill nowrap-cell ${e.status === 'error' || e.status === 'rejected' ? 'warn' : 'good'}`}
+                        >
+                          PROXY · {(e.status || 'accepted').toUpperCase()}
+                        </span>
+                      </div>
+                      {primaryHub && onExplainInHub && (
+                        <button
+                          type="button"
+                          className="btn small live-flow-card-explain"
+                          data-testid="live-flow-explain-btn"
+                          onClick={() => onExplainInHub(primaryHub.alias, e.target_host)}
+                        >
+                          <ShieldCheck size={12} aria-hidden="true" /> {t.liveFlowsExplainBtn}
+                        </button>
+                      )}
+                    </div>
+                    <div className="live-flow-card-target">
+                      <code className="mono-sub" data-testid="live-flow-target">
+                        {hostDisplay}
+                      </code>
+                    </div>
+                    <div className="live-flow-card-auth">
+                      {enrich ? (
+                        <span>
+                          <strong>
+                            {enrich.userName} · {enrich.deviceName}
+                          </strong>{' '}
+                          <small className="mono-sub">({aid.slice(0, 8)})</small>
+                        </span>
+                      ) : (
+                        <code className="mono-sub">{aid ? aid.slice(0, 12) : '—'}</code>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+              {totalCardPages > 1 && (
+                <div className="live-flow-card-pager">
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={clampedCardPage <= 0}
+                    onClick={() => setCardPage(p => Math.max(0, p - 1))}
+                  >
+                    {t.prevPageBtn}
+                  </button>
+                  <span className="muted-text">
+                    {clampedCardPage + 1} / {totalCardPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={clampedCardPage >= totalCardPages - 1}
+                    onClick={() => setCardPage(p => Math.min(totalCardPages - 1, p + 1))}
+                  >
+                    {t.nextPageBtn}
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        ) : (
+          <DataTable<LiveFlowEvent>
+            rows={filteredEvents}
+            columns={columns}
+            getRowId={e => String(e.seq)}
+            density="compact"
+            pageSize={25}
+            prevLabel={t.prevPageBtn}
+            nextLabel={t.nextPageBtn}
+            emptyTitle={emptyMessage}
+          />
+        )}
       </article>
     </section>
   )
