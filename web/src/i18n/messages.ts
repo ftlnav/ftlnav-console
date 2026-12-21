@@ -511,6 +511,9 @@ const en = {
   batchSelectedLabel: 'Selected',
   batchPauseBtn: 'Pause Selected',
   batchResumeBtn: 'Resume Selected',
+} as const
+
+const enExt = {
   // 008D Outpost Live Proxy Flows & Hub Client-Managed Routing
   navLiveFlows: 'Live Flows',
   liveFlowsTitle: 'Outpost Live Proxy Flows',
@@ -1073,6 +1076,9 @@ const zhCN: Record<keyof typeof en, string> = {
   batchSelectedLabel: '已选',
   batchPauseBtn: '批量暂停',
   batchResumeBtn: '批量恢复',
+}
+
+const zhCNExt: Record<keyof typeof enExt, string> = {
   // 008D Outpost 实时代理流向与终端自主路由
   navLiveFlows: '实时流向',
   liveFlowsTitle: 'Outpost 实时代理流向',
@@ -1131,9 +1137,10 @@ const zhCN: Record<keyof typeof en, string> = {
   routingSimCn: 'CN（国内）',
 }
 
-export type ConsoleMessages = Readonly<Record<keyof typeof en, string>>
+export type ConsoleMessages = Readonly<Record<keyof typeof en | keyof typeof enExt, string>>
 
 export const consoleMessages = localeBundle('ftlnav.console', en, { 'zh-CN': zhCN })
+export const consoleExtMessages = localeBundle('ftlnav.console.ext', enExt, { 'zh-CN': zhCNExt })
 
 export function translateStatus(raw: string, t: ConsoleMessages): string {
   switch (raw) {
