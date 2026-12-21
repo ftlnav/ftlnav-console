@@ -143,15 +143,16 @@ export function LiveFlowsView({
         )
         if (signal?.aborted) return
         const snap = res.data
+        const snapItems = Array.isArray(snap.items) ? snap.items : []
         setSnapshot(snap)
         latestSeqRef.current = snap.latest_seq
         if (!pausedRef.current || fullReset) {
           if (fullReset || snap.buffered_events === 0) {
-            setEvents(snap.events.slice().reverse())
-          } else if (snap.events.length > 0) {
+            setEvents(snapItems.slice().reverse())
+          } else if (snapItems.length > 0) {
             setEvents(prev => {
               const seen = new Set(prev.map(e => e.seq))
-              const incoming = snap.events.filter(e => !seen.has(e.seq))
+              const incoming = snapItems.filter(e => !seen.has(e.seq))
               if (incoming.length === 0) return prev
               return [...incoming.reverse(), ...prev].slice(0, 500)
             })
@@ -383,10 +384,12 @@ export function LiveFlowsView({
       {
         id: 'action',
         header: t.liveFlowsColAction,
-        sortValue: e => e.action,
+        sortValue: e => e.status,
         render: e => (
           <div className="row-actions">
-            <span className="pill good nowrap-cell">{e.action.toUpperCase()}</span>
+            <span className={`pill nowrap-cell ${e.status === 'error' || e.status === 'rejected' ? 'warn' : 'good'}`}>
+              PROXY · {(e.status || 'accepted').toUpperCase()}
+            </span>
             {primaryHub && onExplainInHub && (
               <button
                 type="button"
@@ -491,13 +494,13 @@ export function LiveFlowsView({
           <div className="inline-actions">
             <StatusBadge
               status={snapshot?.capturing ? 'healthy' : snapshot?.mode === 'off' ? 'unknown' : 'warning'}
-              label={`${t.liveFlowsBuffered}: ${snapshot?.buffered_events ?? 0} / 500`}
+              label={`${t.liveFlowsBuffered}: ${snapshot?.buffered_events ?? 0} / ${snapshot?.max_buffer_events ?? 500}`}
             />
             {snapshot && snapshot.dropped_events > 0 && (
               <StatusBadge status="warning" label={`${t.liveFlowsDropped}: ${snapshot.dropped_events}`} />
             )}
             <span className="pill">
-              {t.liveFlowsOnlineCount}: {snapshot?.online_authorizations?.length ?? 0}
+              {t.liveFlowsOnlineCount}: {snapshot?.online_by_auth?.length ?? 0}
             </span>
           </div>
 

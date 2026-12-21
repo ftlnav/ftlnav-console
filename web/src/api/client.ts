@@ -81,35 +81,36 @@ export interface LiveFlowEvent {
   seq: number
   observed_at: string
   protocol: 'hysteria2' | 'vless_reality' | string
-  endpoint_id?: string | null
-  endpoint_label?: string | null
+  endpoint_id: string
   authorization_id?: string | null
   target_host: string
   target_port: number
   network: 'tcp' | 'udp' | string
-  action: 'proxy' | string
+  status: 'accepted' | 'closed' | 'error' | 'rejected' | string
+  detail?: string | null
 }
 
 export interface LiveFlowAuthOnline {
   authorization_id: string
-  connections: number
+  protocol: string
+  endpoint_id: string
+  online_count: number
 }
 
 export interface LiveFlowSnapshot {
   mode: LiveFlowMode
   capturing: boolean
-  lease_remaining_secs?: number | null
   grace_secs: number
   clear_on_idle: boolean
-  in_memory_only: boolean
-  persisted_to_disk: boolean
-  direct_traffic_observable: boolean
+  lease_expires_at?: string | null
+  lease_remaining_secs?: number | null
   latest_seq: number
   dropped_events: number
   buffered_events: number
-  buffered_bytes: number
-  online_authorizations: LiveFlowAuthOnline[]
-  events: LiveFlowEvent[]
+  max_buffer_events: number
+  includes_direct_traffic: boolean
+  online_by_auth: LiveFlowAuthOnline[]
+  items: LiveFlowEvent[]
 }
 
 export type RoutingMode = 'client_managed' | 'hub_locked'
