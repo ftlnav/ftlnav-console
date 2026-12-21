@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, KeyRound, Link2, Pause, Play, Plus, QrCode, RefreshCw, ShieldOff, Trash2, Upload, UserPlus } from 'lucide-react'
 import { QRDisplay, SecretReveal } from '@dashboard-collections/framework/delivery'
-import { Drawer, StatusBadge } from '@dashboard-collections/framework/overlays'
+import { Drawer, Modal, StatusBadge } from '@dashboard-collections/framework/overlays'
 import { api, ApiError, type DeliveryCapabilities, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
@@ -75,7 +75,10 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const [wizDays, setWizDays] = useState(30)
   const [wizOverrides, setWizOverrides] = useState('')
 
-  // Edit / Export state
+  // Edit / Export / Wizard / Rename Modal state
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [renameTarget, setRenameTarget] = useState<{ id: string; name: string } | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
   const [editingSubId, setEditingSubId] = useState('')
   const [editPolicy, setEditPolicy] = useState<string>('cn-whitelist-v1')
   const [editOverrides, setEditOverrides] = useState('')
@@ -206,6 +209,16 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
           </p>
         </div>
         <div className="actions">
+          {writable && (
+            <button
+              type="button"
+              className="btn primary small"
+              data-testid="open-onboard-wizard-btn"
+              onClick={() => setWizardOpen(true)}
+            >
+              <Plus size={14} /> {t.onboardWizard}
+            </button>
+          )}
           {writable && deliveryCaps?.supports_mode_change && (
             <button
               type="button"
@@ -242,434 +255,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
         </div>
       )}
 
-      {/* Users & Devices side-by-side panels */}
-      <div className="two-col-grid">
-        <article className="panel">
-          <header className="panel-head">
-            <h2>
-              {t.userLabel} ({users.length})
-            </h2>
-          </header>
-          {writable && (
-            <form
-              className="inline-form"
-              onSubmit={e => {
-                e.preventDefault()
-                if (!newUserName.trim()) return
-                onPlan({
-                  alias: instance.alias,
-                  action: 'user.create',
-                  ifRevision: revision || undefined,
-                  payload: { name: newUserName.trim() },
-                  title: t.createUser,
-                })
-                setNewUserName('')
-              }}
-            >
-              <input
-                type="text"
-                placeholder={t.createUser}
-                value={newUserName}
-                onChange={e => setNewUserName(e.target.value)}
-                data-testid="new-user-name"
-              />
-              <button type="submit" className="btn primary" data-testid="create-user-btn">
-                <UserPlus size={14} /> {t.createUser}
-              </button>
-            </form>
-          )}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t.colName}</th>
-                  <th>{t.colStatus}</th>
-                  <th>{t.colDevices}</th>
-                  <th>{t.actions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="muted-text">
-                      —
-                    </td>
-                  </tr>
-                ) : (
-                  users.map(u => {
-                    const id = String(u.id)
-                    const name = String(u.name)
-                    const disabled = Boolean(u.disabled)
-                    return (
-                      <tr key={id}>
-                        <td>
-                          <strong>{name}</strong>
-                          <small className="mono-sub">{id.slice(0, 8)}</small>
-                        </td>
-                        <td>
-                          <span className={`pill ${disabled ? 'warn' : 'good'}`}>
-                            {u.deleting ? t.deleted : disabled ? t.disabled : t.enabled}
-                          </span>
-                        </td>
-                        <td>{String(u.device_count ?? 0)}</td>
-                        <td className="row-actions">
-                          {writable && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() => {
-                                  const next = window.prompt(`${t.renameUser} (${name}):`, name)
-                                  if (next && next.trim() && next.trim() !== name) {
-                                    onPlan({
-                                      alias: instance.alias,
-                                      action: 'user.rename',
-                                      resourceId: id,
-                                      ifRevision: revision || undefined,
-                                      payload: { name: next.trim() },
-                                      title: `${t.renameUser}: ${name}`,
-                                    })
-                                  }
-                                }}
-                              >
-                                {t.renameUser}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'user.set_enabled',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { enabled: disabled },
-                                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
-                                  })
-                                }
-                              >
-                                {disabled ? t.enableUser : t.disableUser}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn small danger"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'user.delete',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: {},
-                                    title: `${t.deleteUser}: ${name}`,
-                                  })
-                                }
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </article>
-
-        <article className="panel">
-          <header className="panel-head">
-            <h2>
-              {t.deviceLabel} ({devices.length})
-            </h2>
-          </header>
-          {writable && (
-            <form
-              className="inline-form"
-              onSubmit={e => {
-                e.preventDefault()
-                if (!newDevUserId || !newDevName.trim()) return
-                onPlan({
-                  alias: instance.alias,
-                  action: 'device.create',
-                  ifRevision: revision || undefined,
-                  payload: { user_id: newDevUserId, name: newDevName.trim() },
-                  title: t.createDevice,
-                })
-                setNewDevName('')
-              }}
-            >
-              <select
-                value={newDevUserId}
-                onChange={e => setNewDevUserId(e.target.value)}
-                aria-label={t.userLabel}
-                data-testid="new-device-user"
-              >
-                <option value="">{t.userLabel}…</option>
-                {users.map(u => (
-                  <option key={String(u.id)} value={String(u.id)}>
-                    {String(u.name)}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                placeholder={t.createDevice}
-                value={newDevName}
-                onChange={e => setNewDevName(e.target.value)}
-                data-testid="new-device-name"
-              />
-              <button type="submit" className="btn primary" data-testid="create-device-btn">
-                <Plus size={14} /> {t.createDevice}
-              </button>
-            </form>
-          )}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t.deviceLabel}</th>
-                  <th>{t.userLabel}</th>
-                  <th>{t.colStatus}</th>
-                  <th>{t.actions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {devices.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="muted-text">
-                      —
-                    </td>
-                  </tr>
-                ) : (
-                  devices.map(d => {
-                    const id = String(d.id)
-                    const name = String(d.name)
-                    const disabled = Boolean(d.disabled)
-                    return (
-                      <tr key={id}>
-                        <td>
-                          <strong>{name}</strong>
-                          <small className="mono-sub">{id.slice(0, 8)}</small>
-                        </td>
-                        <td>{String(d.user_name ?? '')}</td>
-                        <td>
-                          <span className={`pill ${d.revoked ? 'danger' : disabled ? 'warn' : 'good'}`}>
-                            {d.revoked ? t.revoked : disabled ? t.disabled : t.enabled}
-                          </span>
-                        </td>
-                        <td className="row-actions">
-                          {writable && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'device.set_enabled',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { enabled: disabled },
-                                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
-                                  })
-                                }
-                              >
-                                {disabled ? t.enableUser : t.disableUser}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn small danger"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'device.revoke',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { delete: false },
-                                    title: `${t.revokeDevice}: ${name}`,
-                                  })
-                                }
-                              >
-                                <ShieldOff size={13} /> {t.revokeDevice}
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </article>
-      </div>
-
-      {/* Onboarding & Subscription Creation Wizard */}
-      {writable && (
-        <article className="panel">
-          <h2>{t.onboardWizard}</h2>
-          <form
-            className="wizard-grid"
-            onSubmit={e => {
-              e.preventDefault()
-              const scope = parseScopes(wizSelectedEndpoints)
-              const overrides = parseOverrides(wizOverrides)
-              const expires_at =
-                wizExpiryMode === 'days'
-                  ? Math.floor(Date.now() / 1000) + wizDays * 86400
-                  : undefined
-              onPlan({
-                alias: instance.alias,
-                action: 'subscription.onboard',
-                ifRevision: revision || undefined,
-                payload: {
-                  ...(wizUserId ? { user_id: wizUserId } : { user_name: wizUserName.trim() }),
-                  ...(wizDevId ? { device_id: wizDevId } : { device_name: wizDevName.trim() }),
-                  policy: wizPolicy,
-                  scope,
-                  ...(overrides.length > 0 ? { overrides } : {}),
-                  ...(wizExpiryMode === 'indefinite' ? { indefinite: true } : { expires_at }),
-                },
-                title: t.onboardWizard,
-              })
-            }}
-          >
-            <label>
-              <span>{t.userLabel} ({t.userSelectHint})</span>
-              <select value={wizUserId} onChange={e => setWizUserId(e.target.value)} data-testid="wiz-user-select">
-                <option value="">{t.newUserOption}</option>
-                {users.map(u => (
-                  <option key={String(u.id)} value={String(u.id)}>
-                    {String(u.name)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {!wizUserId && (
-              <label>
-                <span>{t.newUserNameLabel}</span>
-                <input
-                  type="text"
-                  value={wizUserName}
-                  onChange={e => setWizUserName(e.target.value)}
-                  data-testid="wiz-user-name"
-                />
-              </label>
-            )}
-
-            <label>
-              <span>{t.deviceLabel}</span>
-              <select value={wizDevId} onChange={e => setWizDevId(e.target.value)} data-testid="wiz-device-select">
-                <option value="">{t.newDeviceOption}</option>
-                {devices
-                  .filter(d => !wizUserId || String(d.user_id) === wizUserId)
-                  .map(d => (
-                    <option key={String(d.id)} value={String(d.id)}>
-                      {String(d.name)} ({String(d.user_name ?? '')})
-                    </option>
-                  ))}
-              </select>
-            </label>
-            {!wizDevId && (
-              <label>
-                <span>{t.newDeviceNameLabel}</span>
-                <input
-                  type="text"
-                  value={wizDevName}
-                  onChange={e => setWizDevName(e.target.value)}
-                  data-testid="wiz-device-name"
-                />
-              </label>
-            )}
-
-            <label>
-              <span>{t.policyLabel}</span>
-              <select value={wizPolicy} onChange={e => setWizPolicy(e.target.value)} data-testid="wiz-policy">
-                {POLICIES.map(p => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label>
-              <span>{t.expiryLabel}</span>
-              <select
-                value={wizExpiryMode}
-                onChange={e => setWizExpiryMode(e.target.value as 'indefinite' | 'days')}
-              >
-                <option value="indefinite">{t.indefiniteOption}</option>
-                <option value="days">{t.deadlineDaysOption}</option>
-              </select>
-            </label>
-
-            {wizExpiryMode === 'days' && (
-              <label>
-                <span>{t.daysLabel}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  value={wizDays}
-                  onChange={e => setWizDays(Number(e.target.value))}
-                />
-              </label>
-            )}
-
-            <fieldset className="span-full">
-              <legend>{t.endpointsLabel}</legend>
-              <div className="checkbox-chips">
-                {endpoints.length === 0 ? (
-                  <span className="muted-text">{t.noAuthorizedEndpoints}</span>
-                ) : (
-                  endpoints.map(ep => {
-                    const key = `${String(ep.pair_id)}/${String(ep.id)}`
-                    return (
-                      <label key={key} className="chip-check">
-                        <input
-                          type="checkbox"
-                          checked={wizSelectedEndpoints.includes(key)}
-                          onChange={() => toggleScope(key, wizSelectedEndpoints, setWizSelectedEndpoints)}
-                        />
-                        <span>
-                          {String(ep.label)} ({String(ep.protocol)}) · {String(ep.host)}:{String(ep.port)} [{translateStatus(String(ep.health ?? 'unknown'), t)}]
-                        </span>
-                      </label>
-                    )
-                  })
-                )}
-              </div>
-            </fieldset>
-
-            <label className="span-full">
-              <span>{t.overridesLabel}</span>
-              <textarea
-                rows={2}
-                placeholder="DOMAIN-SUFFIX,example.test,FORCE_PROXY"
-                value={wizOverrides}
-                onChange={e => setWizOverrides(e.target.value)}
-              />
-            </label>
-
-            <div className="span-full inline-actions">
-              <button
-                type="submit"
-                className="btn primary"
-                data-testid="wiz-submit-btn"
-                disabled={wizSelectedEndpoints.length === 0}
-              >
-                {t.planAction}: {t.onboardWizard}
-              </button>
-            </div>
-          </form>
-        </article>
-      )}
-
-      {/* Subscriptions inventory table */}
+      {/* Subscriptions inventory table FRONT-AND-CENTER above the fold */}
       <article className="panel">
         <h2>
           {t.subscriptionsHeading} ({subs.length})
@@ -1002,9 +588,482 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
         )}
       </article>
 
-      {/* Protected Subscription Delivery Center Drawer (SD01-SD10) */}
+      {/* Users & Devices side-by-side compact panels */}
+      <div className="two-col-grid">
+        <article className="panel">
+          <header className="panel-head">
+            <h2>
+              {t.userLabel} ({users.length})
+            </h2>
+          </header>
+          {writable && (
+            <form
+              className="inline-form"
+              onSubmit={e => {
+                e.preventDefault()
+                if (!newUserName.trim()) return
+                onPlan({
+                  alias: instance.alias,
+                  action: 'user.create',
+                  ifRevision: revision || undefined,
+                  payload: { name: newUserName.trim() },
+                  title: t.createUser,
+                })
+                setNewUserName('')
+              }}
+            >
+              <input
+                type="text"
+                placeholder={t.createUser}
+                value={newUserName}
+                onChange={e => setNewUserName(e.target.value)}
+                data-testid="new-user-name"
+              />
+              <button type="submit" className="btn primary" data-testid="create-user-btn">
+                <UserPlus size={14} /> {t.createUser}
+              </button>
+            </form>
+          )}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t.colName}</th>
+                  <th>{t.colStatus}</th>
+                  <th>{t.colDevices}</th>
+                  <th>{t.actions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="muted-text">
+                      —
+                    </td>
+                  </tr>
+                ) : (
+                  users.map(u => {
+                    const id = String(u.id)
+                    const name = String(u.name)
+                    const disabled = Boolean(u.disabled)
+                    return (
+                      <tr key={id}>
+                        <td>
+                          <strong>{name}</strong>
+                          <small className="mono-sub">{id.slice(0, 8)}</small>
+                        </td>
+                        <td>
+                          <span className={`pill ${disabled ? 'warn' : 'good'}`}>
+                            {u.deleting ? t.deleted : disabled ? t.disabled : t.enabled}
+                          </span>
+                        </td>
+                        <td>{String(u.device_count ?? 0)}</td>
+                        <td className="row-actions">
+                          {writable && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn small"
+                                onClick={() => {
+                                  setRenameTarget({ id, name })
+                                  setRenameDraft(name)
+                                }}
+                              >
+                                {t.renameUser}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn small"
+                                onClick={() =>
+                                  onPlan({
+                                    alias: instance.alias,
+                                    action: 'user.set_enabled',
+                                    resourceId: id,
+                                    ifRevision: revision || undefined,
+                                    payload: { enabled: disabled },
+                                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
+                                  })
+                                }
+                              >
+                                {disabled ? t.enableUser : t.disableUser}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn small danger"
+                                onClick={() =>
+                                  onPlan({
+                                    alias: instance.alias,
+                                    action: 'user.delete',
+                                    resourceId: id,
+                                    ifRevision: revision || undefined,
+                                    payload: {},
+                                    title: `${t.deleteUser}: ${name}`,
+                                  })
+                                }
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article className="panel">
+          <header className="panel-head">
+            <h2>
+              {t.deviceLabel} ({devices.length})
+            </h2>
+          </header>
+          {writable && (
+            <form
+              className="inline-form"
+              onSubmit={e => {
+                e.preventDefault()
+                if (!newDevUserId || !newDevName.trim()) return
+                onPlan({
+                  alias: instance.alias,
+                  action: 'device.create',
+                  ifRevision: revision || undefined,
+                  payload: { user_id: newDevUserId, name: newDevName.trim() },
+                  title: t.createDevice,
+                })
+                setNewDevName('')
+              }}
+            >
+              <select
+                value={newDevUserId}
+                onChange={e => setNewDevUserId(e.target.value)}
+                aria-label={t.userLabel}
+                data-testid="new-device-user"
+              >
+                <option value="">{t.userLabel}…</option>
+                {users.map(u => (
+                  <option key={String(u.id)} value={String(u.id)}>
+                    {String(u.name)}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder={t.createDevice}
+                value={newDevName}
+                onChange={e => setNewDevName(e.target.value)}
+                data-testid="new-device-name"
+              />
+              <button type="submit" className="btn primary" data-testid="create-device-btn">
+                <Plus size={14} /> {t.createDevice}
+              </button>
+            </form>
+          )}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t.deviceLabel}</th>
+                  <th>{t.userLabel}</th>
+                  <th>{t.colStatus}</th>
+                  <th>{t.actions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {devices.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="muted-text">
+                      —
+                    </td>
+                  </tr>
+                ) : (
+                  devices.map(d => {
+                    const id = String(d.id)
+                    const name = String(d.name)
+                    const disabled = Boolean(d.disabled)
+                    return (
+                      <tr key={id}>
+                        <td>
+                          <strong>{name}</strong>
+                          <small className="mono-sub">{id.slice(0, 8)}</small>
+                        </td>
+                        <td>{String(d.user_name ?? '')}</td>
+                        <td>
+                          <span className={`pill ${d.revoked ? 'danger' : disabled ? 'warn' : 'good'}`}>
+                            {d.revoked ? t.revoked : disabled ? t.disabled : t.enabled}
+                          </span>
+                        </td>
+                        <td className="row-actions">
+                          {writable && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn small"
+                                onClick={() =>
+                                  onPlan({
+                                    alias: instance.alias,
+                                    action: 'device.set_enabled',
+                                    resourceId: id,
+                                    ifRevision: revision || undefined,
+                                    payload: { enabled: disabled },
+                                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
+                                  })
+                                }
+                              >
+                                {disabled ? t.enableUser : t.disableUser}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn small danger"
+                                onClick={() =>
+                                  onPlan({
+                                    alias: instance.alias,
+                                    action: 'device.revoke',
+                                    resourceId: id,
+                                    ifRevision: revision || undefined,
+                                    payload: { delete: false },
+                                    title: `${t.revokeDevice}: ${name}`,
+                                  })
+                                }
+                              >
+                                <ShieldOff size={13} /> {t.revokeDevice}
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+
+      {/* Onboarding & Subscription Creation Wizard Drawer (keeps main screen uncluttered) */}
+      <Drawer
+        open={writable && wizardOpen}
+        size="md"
+        title={t.onboardWizard}
+        onClose={() => setWizardOpen(false)}
+        closeLabel={t.close}
+      >
+        <form
+          className="wizard-grid"
+          onSubmit={e => {
+            e.preventDefault()
+            const scope = parseScopes(wizSelectedEndpoints)
+            const overrides = parseOverrides(wizOverrides)
+            const expires_at =
+              wizExpiryMode === 'days'
+                ? Math.floor(Date.now() / 1000) + wizDays * 86400
+                : undefined
+            onPlan({
+              alias: instance.alias,
+              action: 'subscription.onboard',
+              ifRevision: revision || undefined,
+              payload: {
+                ...(wizUserId ? { user_id: wizUserId } : { user_name: wizUserName.trim() }),
+                ...(wizDevId ? { device_id: wizDevId } : { device_name: wizDevName.trim() }),
+                policy: wizPolicy,
+                scope,
+                ...(overrides.length > 0 ? { overrides } : {}),
+                ...(wizExpiryMode === 'indefinite' ? { indefinite: true } : { expires_at }),
+              },
+              title: t.onboardWizard,
+            })
+            setWizardOpen(false)
+          }}
+        >
+          <label>
+            <span>{t.userLabel} ({t.userSelectHint})</span>
+            <select value={wizUserId} onChange={e => setWizUserId(e.target.value)} data-testid="wiz-user-select">
+              <option value="">{t.newUserOption}</option>
+              {users.map(u => (
+                <option key={String(u.id)} value={String(u.id)}>
+                  {String(u.name)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!wizUserId && (
+            <label>
+              <span>{t.newUserNameLabel}</span>
+              <input
+                type="text"
+                value={wizUserName}
+                onChange={e => setWizUserName(e.target.value)}
+                data-testid="wiz-user-name"
+              />
+            </label>
+          )}
+
+          <label>
+            <span>{t.deviceLabel}</span>
+            <select value={wizDevId} onChange={e => setWizDevId(e.target.value)} data-testid="wiz-device-select">
+              <option value="">{t.newDeviceOption}</option>
+              {devices
+                .filter(d => !wizUserId || String(d.user_id) === wizUserId)
+                .map(d => (
+                  <option key={String(d.id)} value={String(d.id)}>
+                    {String(d.name)} ({String(d.user_name ?? '')})
+                  </option>
+                ))}
+            </select>
+          </label>
+          {!wizDevId && (
+            <label>
+              <span>{t.newDeviceNameLabel}</span>
+              <input
+                type="text"
+                value={wizDevName}
+                onChange={e => setWizDevName(e.target.value)}
+                data-testid="wiz-device-name"
+              />
+            </label>
+          )}
+
+          <label>
+            <span>{t.policyLabel}</span>
+            <select value={wizPolicy} onChange={e => setWizPolicy(e.target.value)} data-testid="wiz-policy">
+              {POLICIES.map(p => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span>{t.expiryLabel}</span>
+            <select
+              value={wizExpiryMode}
+              onChange={e => setWizExpiryMode(e.target.value as 'indefinite' | 'days')}
+            >
+              <option value="indefinite">{t.indefiniteOption}</option>
+              <option value="days">{t.deadlineDaysOption}</option>
+            </select>
+          </label>
+
+          {wizExpiryMode === 'days' && (
+            <label>
+              <span>{t.daysLabel}</span>
+              <input
+                type="number"
+                min={1}
+                max={3650}
+                value={wizDays}
+                onChange={e => setWizDays(Number(e.target.value))}
+              />
+            </label>
+          )}
+
+          <fieldset className="span-full">
+            <legend>{t.endpointsLabel}</legend>
+            <div className="checkbox-chips">
+              {endpoints.length === 0 ? (
+                <span className="muted-text">{t.noAuthorizedEndpoints}</span>
+              ) : (
+                endpoints.map(ep => {
+                  const key = `${String(ep.pair_id)}/${String(ep.id)}`
+                  return (
+                    <label key={key} className="chip-check">
+                      <input
+                        type="checkbox"
+                        checked={wizSelectedEndpoints.includes(key)}
+                        onChange={() => toggleScope(key, wizSelectedEndpoints, setWizSelectedEndpoints)}
+                      />
+                      <span>
+                        {String(ep.label)} ({String(ep.protocol)}) · {String(ep.host)}:{String(ep.port)} [{translateStatus(String(ep.health ?? 'unknown'), t)}]
+                      </span>
+                    </label>
+                  )
+                })
+              )}
+            </div>
+          </fieldset>
+
+          <label className="span-full">
+            <span>{t.overridesLabel}</span>
+            <textarea
+              rows={2}
+              placeholder="DOMAIN-SUFFIX,example.test,FORCE_PROXY"
+              value={wizOverrides}
+              onChange={e => setWizOverrides(e.target.value)}
+            />
+          </label>
+
+          <div className="span-full inline-actions">
+            <button
+              type="submit"
+              className="btn primary"
+              data-testid="wiz-submit-btn"
+              disabled={wizSelectedEndpoints.length === 0}
+            >
+              {t.planAction}: {t.onboardWizard}
+            </button>
+            <button type="button" className="btn" onClick={() => setWizardOpen(false)}>
+              {t.cancel}
+            </button>
+          </div>
+        </form>
+      </Drawer>
+
+      {/* Rename User Modal (replaces blocking window.prompt) */}
+      <Modal
+        open={Boolean(renameTarget)}
+        title={renameTarget ? `${t.renameUser}: ${renameTarget.name}` : t.renameUser}
+        size="sm"
+        onClose={() => setRenameTarget(null)}
+        closeLabel={t.close}
+      >
+        {renameTarget && (
+          <form
+            className="stack-form"
+            onSubmit={e => {
+              e.preventDefault()
+              const next = renameDraft.trim()
+              if (!next || next === renameTarget.name) return
+              onPlan({
+                alias: instance.alias,
+                action: 'user.rename',
+                resourceId: renameTarget.id,
+                ifRevision: revision || undefined,
+                payload: { name: next },
+                title: `${t.renameUser}: ${renameTarget.name}`,
+              })
+              setRenameTarget(null)
+            }}
+          >
+            <label>
+              <span>{t.colName}</span>
+              <input
+                type="text"
+                value={renameDraft}
+                onChange={e => setRenameDraft(e.target.value)}
+                data-testid="rename-user-input"
+              />
+            </label>
+            <div className="inline-actions">
+              <button type="submit" className="btn primary" disabled={!renameDraft.trim() || renameDraft.trim() === renameTarget.name}>
+                {t.planAction}
+              </button>
+              <button type="button" className="btn" onClick={() => setRenameTarget(null)}>
+                {t.cancel}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Protected Subscription Delivery Center Drawer (SD01-SD10, responsive size="md" + localized badges) */}
       <Drawer
         open={Boolean(deliverSub)}
+        size="md"
         title={
           deliverSub
             ? `${t.deliveryCenterTitle} · ${String(deliverSub.user_name ?? '')} / ${String(deliverSub.device_name ?? '')}`
@@ -1027,11 +1086,27 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                       ? 'critical'
                       : 'warning'
                 }
-                label={String(deliverSub.delivery_status ?? 'external_holder')}
+                label={
+                  deliverSub.delivery_status === 'managed'
+                    ? t.deliveryStatusManaged
+                    : deliverSub.delivery_status === 'external_holder'
+                      ? t.deliveryStatusExternalHolder
+                      : deliverSub.delivery_status === 'missing'
+                        ? t.deliveryStatusMissing
+                        : deliverSub.delivery_status === 'unavailable'
+                          ? t.deliveryStatusUnavailable
+                          : translateStatus(String(deliverSub.delivery_status ?? 'external_holder'), t)
+                }
               />
               <StatusBadge
                 status={deliverSub.publication_status === 'ready' ? 'healthy' : 'warning'}
-                label={`${String(deliverSub.publication_status ?? 'unknown')} (${String(deliverSub.published_count ?? 0)}/${String(deliverSub.expected_count ?? 0)})`}
+                label={`${
+                  deliverSub.publication_status === 'ready'
+                    ? t.pubStatusReady
+                    : deliverSub.publication_status === 'pending'
+                      ? t.pubStatusPending
+                      : t.pubStatusInactive
+                } (${String(deliverSub.published_count ?? 0)}/${String(deliverSub.expected_count ?? 0)})`}
               />
               <span className="dc-muted">
                 {instance.alias} · gen {String(deliverSub.url_generation ?? 1)} · {String(deliverSub.id).slice(0, 12)}

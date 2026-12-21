@@ -14,6 +14,7 @@ import {
   api,
   ApiError,
   type InstanceSummary,
+  type SkinManifest,
   type TelemetryBreakdownRow,
   type TelemetryCapabilities,
   type TelemetryEventItem,
@@ -28,6 +29,7 @@ type RateUnit = 'bytes/s' | 'bits/s'
 interface Props {
   instance: InstanceSummary
   deploymentMode: 'hub_only' | 'outpost_only' | 'combined' | 'empty'
+  skin?: SkinManifest
   liveSnapshot: TelemetrySnapshot | null
   liveEvents: TelemetryEventItem[] | null
   liveError?: string | null
@@ -102,6 +104,7 @@ function qualityLabel(q: string | undefined, t: ConsoleMessages): string {
 export function TelemetryView({
   instance,
   deploymentMode,
+  skin,
   liveSnapshot,
   liveEvents,
   liveError,
@@ -404,97 +407,130 @@ export function TelemetryView({
         {deploymentMode === 'combined' && <StatusBadge status="warning" label={t.authorityCombinedNote} />}
       </div>
 
-      {/* Live Rate & Cumulative KPI Row */}
-      <HudFrame
-        title={`${instance.name ?? instance.alias} · ${instance.product.toUpperCase()} (${resolutionLabel(resolution, t)})`}
-        subtitle={`${sseStateLabel(sseState, t)} · rev ${snapshot?.telemetry_revision ?? 0}`}
-        status={qualitySemantic(snapshot?.quality)}
-        statusLabel={qualityLabel(snapshot?.quality, t)}
-      >
-        <DetailGrid columns={3}>
-          <MetricCard
-            label={t.rateUpload}
-            value={upLive}
-            unit={rateUnit === 'bits/s' ? 'bit/s' : 'B/s'}
-            status={qualitySemantic(snapshot?.quality)}
-            statusLabel={qualityLabel(snapshot?.quality, t)}
-            source={instance.alias}
-            observedAt={snapshot?.last_sample_at ?? undefined}
-          />
-          <MetricCard
-            label={t.rateDownload}
-            value={downLive}
-            unit={rateUnit === 'bits/s' ? 'bit/s' : 'B/s'}
-            status={qualitySemantic(snapshot?.quality)}
-            statusLabel={qualityLabel(snapshot?.quality, t)}
-            source={instance.alias}
-            observedAt={snapshot?.last_sample_at ?? undefined}
-          />
-          <MetricCard
-            label={`${t.windowTotalTraffic} (${range})`}
-            value={windowTotals ? formatUnitValue(windowTotals.total, 'bytes', locale) : null}
-            status={windowTotals ? 'healthy' : 'unknown'}
-            statusLabel={
-              windowTotals
-                ? `↑ ${formatUnitValue(windowTotals.upload, 'bytes', locale)} · ↓ ${formatUnitValue(windowTotals.download, 'bytes', locale)}`
-                : t.telemetryQualityMissing
-            }
-            source={translateStatus(snapshot?.authority ?? instance.product, t)}
-          />
-        </DetailGrid>
-        <SegmentedGauge
-          label={t.telemetryStorageTitle}
-          ratio={storageRatio}
-          valueText={
-            storage
-              ? `${formatUnitValue(storage.total_bytes, 'bytes', locale)} / ${formatUnitValue(storage.max_storage_bytes, 'bytes', locale)}`
-              : '—'
-          }
-          status={storage?.watermark_exceeded ? 'warning' : 'healthy'}
-        />
-      </HudFrame>
+      {/* Live Rate & Cumulative KPI Row (HudFrame ONLY in Flight HUD skin; compact panel in Classic/Command Deck/Minimal) */}
+      {(() => {
+        const kpiBody = (
+          <>
+            <DetailGrid columns={3}>
+              <MetricCard
+                label={t.rateUpload}
+                value={upLive}
+                unit={rateUnit === 'bits/s' ? 'bit/s' : 'B/s'}
+                status={qualitySemantic(snapshot?.quality)}
+                statusLabel={qualityLabel(snapshot?.quality, t)}
+                source={instance.alias}
+                observedAt={snapshot?.last_sample_at ?? undefined}
+              />
+              <MetricCard
+                label={t.rateDownload}
+                value={downLive}
+                unit={rateUnit === 'bits/s' ? 'bit/s' : 'B/s'}
+                status={qualitySemantic(snapshot?.quality)}
+                statusLabel={qualityLabel(snapshot?.quality, t)}
+                source={instance.alias}
+                observedAt={snapshot?.last_sample_at ?? undefined}
+              />
+              <MetricCard
+                label={`${t.windowTotalTraffic} (${range})`}
+                value={windowTotals ? formatUnitValue(windowTotals.total, 'bytes', locale) : null}
+                status={windowTotals ? 'healthy' : 'unknown'}
+                statusLabel={
+                  windowTotals
+                    ? `↑ ${formatUnitValue(windowTotals.upload, 'bytes', locale)} · ↓ ${formatUnitValue(windowTotals.download, 'bytes', locale)}`
+                    : t.telemetryQualityMissing
+                }
+                source={translateStatus(snapshot?.authority ?? instance.product, t)}
+              />
+            </DetailGrid>
+            <SegmentedGauge
+              label={t.telemetryStorageTitle}
+              ratio={storageRatio}
+              valueText={
+                storage
+                  ? `${formatUnitValue(storage.total_bytes, 'bytes', locale)} / ${formatUnitValue(storage.max_storage_bytes, 'bytes', locale)}`
+                  : '—'
+              }
+              status={storage?.watermark_exceeded ? 'warning' : 'healthy'}
+            />
+          </>
+        )
+        if (skin?.shell === 'flight-hud') {
+          return (
+            <HudFrame
+              title={`${instance.name ?? instance.alias} · ${instance.product.toUpperCase()} (${resolutionLabel(resolution, t)})`}
+              subtitle={`${sseStateLabel(sseState, t)} · rev ${snapshot?.telemetry_revision ?? 0}`}
+              status={qualitySemantic(snapshot?.quality)}
+              statusLabel={qualityLabel(snapshot?.quality, t)}
+            >
+              {kpiBody}
+            </HudFrame>
+          )
+        }
+        return (
+          <article className="panel telemetry-compact-kpi">
+            <header className="panel-head">
+              <h2>
+                {instance.name ?? instance.alias} · {instance.product.toUpperCase()} ({resolutionLabel(resolution, t)})
+              </h2>
+              <div className="inline-actions">
+                <span className="dc-muted">
+                  {sseStateLabel(sseState, t)} · rev {snapshot?.telemetry_revision ?? 0}
+                </span>
+                <StatusBadge status={qualitySemantic(snapshot?.quality)} label={qualityLabel(snapshot?.quality, t)} />
+              </div>
+            </header>
+            {kpiBody}
+          </article>
+        )
+      })()}
 
-      {/* Filter Bar + TimeSeriesChart (Framework generic chart with explicit null gaps) */}
-      <article className="panel" data-testid="telemetry-chart-panel">
-        <div className="panel-toolbar">
-          <label className="compact-select">
-            <span>{t.protocolLabel}</span>
-            <select value={protocolFilter} onChange={e => setProtocolFilter(e.target.value)}>
-              <option value="">{t.telemetryFilterAll}</option>
-              <option value="hysteria2">Hysteria2</option>
-              <option value="vless_reality">VLESS+REALITY</option>
-            </select>
-          </label>
-          {(snapshot?.by_endpoint?.length ?? 0) > 0 && (
+      {/* Filter Bar + TimeSeriesChart directly (no double-boxed outer .panel) */}
+      <div className="telemetry-compact-kpi" data-testid="telemetry-chart-panel">
+        <div className="telemetry-filter-bar">
+          <div className="telemetry-filter-group">
             <label className="compact-select">
-              <span>{t.endpointLabel}</span>
-              <select value={endpointFilter} onChange={e => setEndpointFilter(e.target.value)}>
+              <span>{t.protocolLabel}</span>
+              <select value={protocolFilter} onChange={e => setProtocolFilter(e.target.value)}>
                 <option value="">{t.telemetryFilterAll}</option>
-                {(snapshot?.by_endpoint ?? []).map(ep => (
-                  <option key={ep.endpoint_id} value={ep.endpoint_id}>
-                    {ep.endpoint_id?.slice(0, 10)} ({ep.protocol})
-                  </option>
-                ))}
+                <option value="hysteria2">Hysteria2</option>
+                <option value="vless_reality">VLESS+REALITY</option>
               </select>
             </label>
-          )}
-          {isHub && (snapshot?.by_user?.length ?? 0) > 0 && (
-            <label className="compact-select">
-              <span>{t.userLabel}</span>
-              <select value={userFilter} onChange={e => setUserFilter(e.target.value)}>
-                <option value="">{t.telemetryFilterAll}</option>
-                {(snapshot?.by_user ?? []).map(u => (
-                  <option key={u.user_id} value={u.user_id}>
-                    {u.user_name ?? u.user_id?.slice(0, 8)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+            {(snapshot?.by_endpoint?.length ?? 0) > 0 && (
+              <label className="compact-select">
+                <span>{t.endpointLabel}</span>
+                <select value={endpointFilter} onChange={e => setEndpointFilter(e.target.value)}>
+                  <option value="">{t.telemetryFilterAll}</option>
+                  {(snapshot?.by_endpoint ?? []).map(ep => (
+                    <option key={ep.endpoint_id} value={ep.endpoint_id}>
+                      {ep.endpoint_id?.slice(0, 10)} ({ep.protocol})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {isHub && (snapshot?.by_user?.length ?? 0) > 0 && (
+              <label className="compact-select">
+                <span>{t.userLabel}</span>
+                <select value={userFilter} onChange={e => setUserFilter(e.target.value)}>
+                  <option value="">{t.telemetryFilterAll}</option>
+                  {(snapshot?.by_user ?? []).map(u => (
+                    <option key={u.user_id} value={u.user_id}>
+                      {u.user_name ?? u.user_id?.slice(0, 8)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <span className="dc-muted">
+            {locale === 'zh-CN' ? '明细表为近 24h 归因快照' : 'Breakdowns reflect rolling 24h snapshot'}
+          </span>
         </div>
 
         <TimeSeriesChart
           title={`${t.telemetryTitle} (${range} · ${resolutionLabel(resolution, t)})`}
+          height={200}
           series={chartSeries}
           fromTs={seriesData ? seriesData.from_ts * 1000 : undefined}
           toTs={seriesData ? seriesData.to_ts * 1000 : undefined}
@@ -513,7 +549,7 @@ export function TelemetryView({
           tableToggleLabel={t.tableViewLabel}
           chartToggleLabel={t.chartViewLabel}
         />
-      </article>
+      </div>
 
       {/* Breakdown Tables (Protocol & Endpoint on both; User/Logical Device/Subscription on Hub) */}
       <div className="split-grid">
