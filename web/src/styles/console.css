@@ -159,6 +159,45 @@
     gap: 6px;
     color: var(--muted);
     font-size: 0.78rem;
+    white-space: nowrap;
+  }
+  .compact-select span {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .nowrap-cell {
+    white-space: nowrap;
+  }
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .delivery-client-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px;
+    border: 1px solid var(--dc-border);
+    border-radius: 8px;
+    background: var(--dc-canvas);
+  }
+  .pilot-frozen-card {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border: 1px dashed var(--dc-border-strong, var(--dc-border));
+    border-radius: 8px;
+    background: var(--dc-elevated);
+  }
+  .pilot-frozen-card p {
+    margin: 0;
+    font-size: 0.84rem;
+    line-height: 1.5;
+  }
+  .telemetry-storage-bar {
+    padding: 8px 12px;
   }
   .compact-select select {
     min-height: 30px;
@@ -782,6 +821,7 @@
   .dc-app-shell[data-skin="flight-hud"] .panel::after,
   .dc-app-shell[data-skin="flight-hud"] .dc-ts-card::after,
   .dc-app-shell[data-skin="flight-hud"] .dc-graph-card::after,
+  .dc-app-shell[data-skin="flight-hud"] .dc-decision-flow::after,
   .dc-app-shell[data-skin="flight-hud"] .dc-timeline::after,
   .dc-app-shell[data-skin="flight-hud"] .dc-diagnostics-panel::after {
     content: '';
@@ -829,6 +869,7 @@
   .dc-app-shell[data-skin="minimal"] .dc-metric-card,
   .dc-app-shell[data-skin="minimal"] .dc-ts-card,
   .dc-app-shell[data-skin="minimal"] .dc-graph-card,
+  .dc-app-shell[data-skin="minimal"] .dc-decision-flow,
   .dc-app-shell[data-skin="minimal"] .dc-timeline,
   .dc-app-shell[data-skin="minimal"] .dc-diagnostics-panel {
     background: transparent;

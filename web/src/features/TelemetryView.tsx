@@ -233,18 +233,34 @@ export function TelemetryView({
   const chartSeries: readonly TimeSeries[] = useMemo(() => {
     const pts = seriesData?.points ?? []
     if (pts.length === 0) return []
-    const uploadPts = pts.map(p => ({
-      ts: p.ts * 1000,
-      value: p.gap || p.upload_bps === null ? null : Number((p.upload_bps * unitMult).toFixed(2)),
-    }))
-    const downloadPts = pts.map(p => ({
-      ts: p.ts * 1000,
-      value: p.gap || p.download_bps === null ? null : Number((p.download_bps * unitMult).toFixed(2)),
-    }))
+    const toQuality = (q: string | undefined, isNull: boolean): 'measured' | 'partial' | 'missing' => {
+      if (isNull || q === 'missing') return 'missing'
+      if (q === 'partial') return 'partial'
+      return 'measured'
+    }
+    // P0-03 / R04 fix: keep partial buckets WITH their real measured rates; only true missing/null breaks the line!
+    const uploadPts = pts.map(p => {
+      const isMissing = p.quality === 'missing' || p.upload_bps === null
+      return {
+        ts: p.ts * 1000,
+        value: isMissing ? null : Number((p.upload_bps! * unitMult).toFixed(2)),
+        quality: toQuality(p.quality, isMissing),
+        observedFraction: p.observed_fraction,
+      }
+    })
+    const downloadPts = pts.map(p => {
+      const isMissing = p.quality === 'missing' || p.download_bps === null
+      return {
+        ts: p.ts * 1000,
+        value: isMissing ? null : Number((p.download_bps! * unitMult).toFixed(2)),
+        quality: toQuality(p.quality, isMissing),
+        observedFraction: p.observed_fraction,
+      }
+    })
     const observedRatio =
       typeof seriesData?.coverage === 'number'
         ? seriesData.coverage
-        : pts.filter(p => !p.gap && p.upload_bps !== null).length / pts.length
+        : pts.filter(p => p.quality !== 'missing' && p.upload_bps !== null).length / pts.length
     return [
       {
         id: 'upload',
@@ -264,6 +280,16 @@ export function TelemetryView({
       },
     ]
   }, [seriesData, unitMult, rateUnitStr, instance.alias, resolution, t])
+
+  const missingIntervals = useMemo(
+    () =>
+      (seriesData?.missing_intervals ?? []).map(mi => ({
+        fromTs: mi.from_ts * 1000,
+        toTs: mi.to_ts * 1000,
+        missingBuckets: mi.missing_buckets,
+      })),
+    [seriesData],
+  )
 
   const upLive =
     snapshot?.rates_bps?.upload !== null && snapshot?.rates_bps?.upload !== undefined
@@ -442,16 +468,6 @@ export function TelemetryView({
                 source={translateStatus(snapshot?.authority ?? instance.product, t)}
               />
             </DetailGrid>
-            <SegmentedGauge
-              label={t.telemetryStorageTitle}
-              ratio={storageRatio}
-              valueText={
-                storage
-                  ? `${formatUnitValue(storage.total_bytes, 'bytes', locale)} / ${formatUnitValue(storage.max_storage_bytes, 'bytes', locale)}`
-                  : '—'
-              }
-              status={storage?.watermark_exceeded ? 'warning' : 'healthy'}
-            />
           </>
         )
         if (skin?.shell === 'flight-hud') {
@@ -524,19 +540,27 @@ export function TelemetryView({
             )}
           </div>
           <span className="dc-muted">
-            {locale === 'zh-CN' ? '明细表为近 24h 归因快照' : 'Breakdowns reflect rolling 24h snapshot'}
+            {t.telemetryRefreshBoundedNote}
+            {snapshot?.last_sample_at ? ` · ${snapshot.last_sample_at}` : ''}
           </span>
         </div>
 
         <TimeSeriesChart
           title={`${t.telemetryTitle} (${range} · ${resolutionLabel(resolution, t)})`}
-          height={200}
+          height={210}
           series={chartSeries}
           fromTs={seriesData ? seriesData.from_ts * 1000 : undefined}
           toTs={seriesData ? seriesData.to_ts * 1000 : undefined}
+          missingIntervals={missingIntervals}
+          partialLabel={t.telemetryPartialLabel}
+          missingLabel={t.telemetryMissingLabel}
           coverageText={
             seriesData && typeof seriesData.coverage === 'number'
-              ? `${Math.round(seriesData.coverage * 100)}% (${seriesData.measured_buckets ?? '?'}/${seriesData.expected_buckets ?? '?'})`
+              ? `${Math.round(seriesData.coverage * 100)}% (${seriesData.measured_buckets ?? '?'}/${seriesData.expected_buckets ?? '?'})${
+                  (seriesData.missing_intervals_count ?? 0) > 0
+                    ? ` · ${t.telemetryMissingIntervalsLabel}: ${seriesData.missing_intervals_count}`
+                    : ''
+                }`
               : undefined
           }
           downsampledNotice={
@@ -550,6 +574,18 @@ export function TelemetryView({
           chartToggleLabel={t.chartViewLabel}
         />
       </div>
+
+      {/* Compact Storage Budget Gauge placed below the fold so chart stays prominently above fold */}
+      {storage && (
+        <div className="panel telemetry-storage-bar">
+          <SegmentedGauge
+            label={t.telemetryStorageTitle}
+            ratio={storageRatio}
+            valueText={`${formatUnitValue(storage.total_bytes, 'bytes', locale)} / ${formatUnitValue(storage.max_storage_bytes, 'bytes', locale)}`}
+            status={storage.watermark_exceeded ? 'warning' : 'healthy'}
+          />
+        </div>
+      )}
 
       {/* Breakdown Tables (Protocol & Endpoint on both; User/Logical Device/Subscription on Hub) */}
       <div className="split-grid">

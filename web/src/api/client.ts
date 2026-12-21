@@ -192,6 +192,14 @@ export interface TelemetryOutpostRow {
   last_bucket_at?: string | null
 }
 
+export interface PilotPairingCapabilities {
+  status: string
+  spec_version: number
+  uri_scheme: string
+  max_bytes: number
+  ttl_secs: number
+}
+
 export interface DeliveryCapabilities {
   api_version: number
   supported_modes: string[]
@@ -202,6 +210,8 @@ export interface DeliveryCapabilities {
   supports_import: boolean
   supports_mode_change: boolean
   supports_managed_export: boolean
+  supported_clients?: string[]
+  pilot_pairing?: PilotPairingCapabilities | null
 }
 
 export interface DeliveryRevealTicket {
@@ -289,6 +299,15 @@ export interface TelemetrySeriesPoint {
   peak_download_bps?: number | null
   gap: boolean
   quality: string
+  observed_fraction?: number
+}
+
+export interface TelemetryMissingInterval {
+  from_ts: number
+  to_ts: number
+  from_at?: string
+  to_at?: string
+  missing_buckets: number
 }
 
 export interface TelemetrySeriesResponse {
@@ -302,6 +321,9 @@ export interface TelemetrySeriesResponse {
   points_returned?: number
   measured_buckets?: number
   expected_buckets?: number
+  missing_buckets?: number
+  missing_intervals_count?: number
+  missing_intervals?: TelemetryMissingInterval[]
   first_point_ts?: number | null
   last_point_ts?: number | null
   coverage?: number
@@ -461,7 +483,7 @@ export const api = {
       `/api/v1/instances/${encodeURIComponent(alias)}/rules/search`,
       { method: 'POST', body },
     ),
-  explainRule: (alias: string, body: { target: string; policy?: string; subscription_id?: string }) =>
+  explainRule: (alias: string, body: { target: string; policy?: string; subscription_id?: string; overrides?: string[] }) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/rules/explain`,
       { method: 'POST', body },
@@ -592,10 +614,10 @@ export const api = {
       `/api/v1/instances/${encodeURIComponent(alias)}/operations/${encodeURIComponent(planId)}/commit`,
       { method: 'POST', body },
     ),
-  consumeDelivery: (alias: string, operationId: string) =>
+  consumeDelivery: (alias: string, operationId: string, signal?: AbortSignal) =>
     request<{ delivery: DeliveryPayload }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/operations/${encodeURIComponent(operationId)}/delivery`,
-      { method: 'POST' },
+      { method: 'POST', signal },
     ),
   revealDelivery: (
     alias: string,
@@ -605,10 +627,11 @@ export const api = {
       include_yaml?: boolean
       confirm: boolean
     },
+    signal?: AbortSignal,
   ) =>
     request<DeliveryRevealTicket>(
       `/api/v1/instances/${encodeURIComponent(alias)}/delivery/reveal`,
-      { method: 'POST', body },
+      { method: 'POST', body, signal },
     ),
   exportDelivery: (
     alias: string,
