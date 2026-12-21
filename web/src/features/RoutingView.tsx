@@ -7,7 +7,14 @@ import {
   type DecisionFlowTerminal,
   type DecisionStepStatus,
 } from '@dashboard-collections/framework/flow'
-import { api, ApiError, type InstanceSummary } from '../api/client.ts'
+import {
+  api,
+  ApiError,
+  type ExplainGroupSelection,
+  type GroupNamingPreset,
+  type InstanceSummary,
+  type RoutingMode,
+} from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import type { ConsoleMessages } from '../i18n/messages.ts'
 
@@ -20,6 +27,31 @@ interface Props {
 }
 
 const RULE_SETS = ['private-domain', 'private-ip', 'cn-domain', 'cn-ip', 'gfw-domain'] as const
+
+const NAMING_PRESET_PREVIEW: Record<GroupNamingPreset, { proxy: string; final: string; gfw: string; cn: string; fallback: string }> = {
+  minimal_en: { proxy: 'PROXY', final: 'FINAL', gfw: 'GFW', cn: 'CN', fallback: 'FTL-FALLBACK' },
+  professional: {
+    proxy: 'Outbound-Proxy',
+    final: 'Default-Route',
+    gfw: 'Restricted-Net',
+    cn: 'CN-Direct',
+    fallback: 'Auto-Failover',
+  },
+  bilingual_emoji: {
+    proxy: '🚀 节点选择 (PROXY)',
+    final: '🐟 兜底分流 (FINAL)',
+    gfw: '🧱 受限名单 (GFW)',
+    cn: '🇨🇳 国内直连 (CN)',
+    fallback: '⚡ 自动容灾',
+  },
+  star_wars: {
+    proxy: '🚀 超空间跃迁 (Hyperdrive)',
+    final: '🌌 航线总控 (Navicomputer)',
+    gfw: '🛡️ 帝国封锁区 (Blockade)',
+    cn: '🪐 核心星区 (Core Worlds)',
+    fallback: '⚡ 千年隼优选 (Falcon)',
+  },
+}
 
 const RULE_SET_ACTIONS: Record<string, string> = {
   'private-domain': 'DIRECT',
@@ -50,11 +82,17 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
   const [catalog, setCatalog] = useState<Record<string, unknown> | null>(null)
   const [revision, setRevision] = useState('')
   const [nextDefault, setNextDefault] = useState('cn-whitelist-v1')
+  const [nextRoutingMode, setNextRoutingMode] = useState<RoutingMode>('client_managed')
+  const [nextNamingPreset, setNextNamingPreset] = useState<GroupNamingPreset>('minimal_en')
   const [selectedSet, setSelectedSet] = useState<string>('cn-domain')
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResult, setSearchResult] = useState<Record<string, unknown> | null>(null)
   const [explainTarget, setExplainTarget] = useState('example.com')
   const [explainPolicy, setExplainPolicy] = useState('cn-whitelist-v1')
+  const [simEnabled, setSimEnabled] = useState(true)
+  const [simFinal, setSimFinal] = useState<'PROXY' | 'DIRECT'>('PROXY')
+  const [simGfw, setSimGfw] = useState<'PROXY' | 'DIRECT'>('PROXY')
+  const [simCn, setSimCn] = useState<'PROXY' | 'DIRECT'>('DIRECT')
   const [explainOverrides, setExplainOverrides] = useState('')
   const [explainResult, setExplainResult] = useState<Record<string, unknown> | null>(null)
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
@@ -87,6 +125,18 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
           setNextDefault(r.data.default_policy)
           setExplainPolicy(r.data.default_policy)
         }
+        if (!policyDirty && (r.data.default_routing_mode === 'client_managed' || r.data.default_routing_mode === 'hub_locked')) {
+          setNextRoutingMode(r.data.default_routing_mode)
+        }
+        if (
+          !policyDirty &&
+          (r.data.default_group_naming_preset === 'minimal_en' ||
+            r.data.default_group_naming_preset === 'professional' ||
+            r.data.default_group_naming_preset === 'bilingual_emoji' ||
+            r.data.default_group_naming_preset === 'star_wars')
+        ) {
+          setNextNamingPreset(r.data.default_group_naming_preset)
+        }
       })
       .catch(err => {
         if (!cancelled) setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
@@ -111,7 +161,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
     }
   }
 
-  const runExplain = async () => {
+  const runExplain = async (overrideSim?: { enabled?: boolean; final?: 'PROXY' | 'DIRECT'; gfw?: 'PROXY' | 'DIRECT'; cn?: 'PROXY' | 'DIRECT' }) => {
     if (!explainTarget.trim()) return
     setError('')
     try {
@@ -119,10 +169,19 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
         .split('\n')
         .map(s => s.trim())
         .filter(Boolean)
+      const useSim = overrideSim?.enabled ?? simEnabled
+      const group_selection: ExplainGroupSelection | undefined = useSim
+        ? {
+            final: overrideSim?.final ?? simFinal,
+            gfw: overrideSim?.gfw ?? simGfw,
+            cn: overrideSim?.cn ?? simCn,
+          }
+        : undefined
       const res = await api.explainRule(instance.alias, {
         target: explainTarget.trim(),
         policy: explainPolicy,
         ...(parsedOverrides.length > 0 ? { overrides: parsedOverrides } : {}),
+        ...(group_selection ? { group_selection } : {}),
       })
       setExplainResult(res.data)
       const trace = res.data.trace as Record<string, unknown> | undefined
@@ -369,6 +428,78 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
             </button>
           )}
         </form>
+
+        {/* 008D Interactive Client-Managed Group Simulation Bar (FINAL / GFW / CN) */}
+        <div className="routing-sim-bar" data-testid="routing-sim-bar">
+          <label className="chip-check">
+            <input
+              type="checkbox"
+              checked={simEnabled}
+              data-testid="routing-sim-enable"
+              onChange={e => {
+                const next = e.target.checked
+                setSimEnabled(next)
+                if (explainTarget.trim()) void runExplain({ enabled: next })
+              }}
+            />
+            <span>{t.routingSimEnable}</span>
+          </label>
+          {simEnabled && (
+            <div className="inline-actions">
+              <div className="btn-group" role="group" aria-label={t.routingSimFinal}>
+                <span className="muted-text" style={{ alignSelf: 'center', marginRight: 4 }}>{t.routingSimFinal}:</span>
+                {(['PROXY', 'DIRECT'] as const).map(val => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn small ${simFinal === val ? 'primary' : 'ghost'}`}
+                    data-testid={`sim-final-${val.toLowerCase()}`}
+                    onClick={() => {
+                      setSimFinal(val)
+                      if (explainTarget.trim()) void runExplain({ enabled: true, final: val })
+                    }}
+                  >
+                    {val}
+                  </button>
+                ))}
+              </div>
+              <div className="btn-group" role="group" aria-label={t.routingSimGfw}>
+                <span className="muted-text" style={{ alignSelf: 'center', marginRight: 4 }}>{t.routingSimGfw}:</span>
+                {(['PROXY', 'DIRECT'] as const).map(val => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn small ${simGfw === val ? 'primary' : 'ghost'}`}
+                    data-testid={`sim-gfw-${val.toLowerCase()}`}
+                    onClick={() => {
+                      setSimGfw(val)
+                      if (explainTarget.trim()) void runExplain({ enabled: true, gfw: val })
+                    }}
+                  >
+                    {val}
+                  </button>
+                ))}
+              </div>
+              <div className="btn-group" role="group" aria-label={t.routingSimCn}>
+                <span className="muted-text" style={{ alignSelf: 'center', marginRight: 4 }}>{t.routingSimCn}:</span>
+                {(['DIRECT', 'PROXY'] as const).map(val => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn small ${simCn === val ? 'primary' : 'ghost'}`}
+                    data-testid={`sim-cn-${val.toLowerCase()}`}
+                    onClick={() => {
+                      setSimCn(val)
+                      if (explainTarget.trim()) void runExplain({ enabled: true, cn: val })
+                    }}
+                  >
+                    {val}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
         <details className="dc-raw-disclosure">
           <summary>{t.overridesLabel}</summary>
           <textarea
@@ -437,41 +568,81 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
 
       <div className="two-col-grid">
         <article className="panel">
-          <h2>{t.defaultPolicyCard}</h2>
+          <h2>{t.namingPresetDefaultCard}</h2>
           <p>
-            {t.currentPolicyLabel}: <code>{String(routing?.default_policy ?? '—')}</code>
+            {t.currentPolicyLabel}: <code>{String(routing?.default_policy ?? '—')}</code> ·{' '}
+            {t.routingModeLabel}: <code>{String(routing?.default_routing_mode ?? 'client_managed')}</code> ·{' '}
+            {t.namingPresetLabel}: <code>{String(routing?.default_group_naming_preset ?? 'minimal_en')}</code>
           </p>
           {writable && (
             <form
-              className="inline-form"
+              className="stack-form"
               onSubmit={e => {
                 e.preventDefault()
                 onPlan({
                   alias: instance.alias,
                   action: 'routing.set_default',
                   ifRevision: revision || undefined,
-                  payload: { policy: nextDefault },
+                  payload: {
+                    policy: nextDefault,
+                    routing_mode: nextRoutingMode,
+                    group_naming_preset: nextNamingPreset,
+                  },
                   title: t.changeDefaultPolicy,
                 })
               }}
             >
-              <select
-                value={nextDefault}
-                onChange={e => {
-                  setPolicyDirty(true)
-                  setNextDefault(e.target.value)
-                }}
-                data-testid="default-policy-select"
-              >
-                {policies.map(p => (
-                  <option key={String(p.id)} value={String(p.id)}>
-                    {String(p.id)} (MATCH → {String(p.match_target)})
-                  </option>
-                ))}
-              </select>
-              <button type="submit" className="btn primary" data-testid="save-default-policy-btn">
-                {t.changeDefaultPolicy}
-              </button>
+              <div className="inline-form">
+                <select
+                  value={nextDefault}
+                  onChange={e => {
+                    setPolicyDirty(true)
+                    setNextDefault(e.target.value)
+                  }}
+                  data-testid="default-policy-select"
+                >
+                  {policies.map(p => (
+                    <option key={String(p.id)} value={String(p.id)}>
+                      {String(p.id)} (MATCH → {String(p.match_target)})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={nextRoutingMode}
+                  onChange={e => {
+                    setPolicyDirty(true)
+                    setNextRoutingMode(e.target.value as RoutingMode)
+                  }}
+                  data-testid="default-routing-mode-select"
+                >
+                  <option value="client_managed">{t.routingModeClientManaged}</option>
+                  <option value="hub_locked">{t.routingModeHubLocked}</option>
+                </select>
+                <select
+                  value={nextNamingPreset}
+                  onChange={e => {
+                    setPolicyDirty(true)
+                    setNextNamingPreset(e.target.value as GroupNamingPreset)
+                  }}
+                  data-testid="default-naming-preset-select"
+                >
+                  <option value="minimal_en">{t.namingPresetMinimalEn}</option>
+                  <option value="professional">{t.namingPresetProfessional}</option>
+                  <option value="bilingual_emoji">{t.namingPresetBilingualEmoji}</option>
+                  <option value="star_wars">{t.namingPresetStarWars}</option>
+                </select>
+                <button type="submit" className="btn primary" data-testid="save-default-policy-btn">
+                  {t.changeDefaultPolicy}
+                </button>
+              </div>
+              <div className="naming-preset-preview" data-testid="default-naming-preview">
+                <span className="muted-text">{t.namingPresetPreviewLabel}:</span>{' '}
+                <code>{NAMING_PRESET_PREVIEW[nextNamingPreset].proxy}</code> ·{' '}
+                <code>{NAMING_PRESET_PREVIEW[nextNamingPreset].final}</code> ·{' '}
+                <code>{NAMING_PRESET_PREVIEW[nextNamingPreset].gfw}</code> ·{' '}
+                <code>{NAMING_PRESET_PREVIEW[nextNamingPreset].cn}</code> ·{' '}
+                <code>{NAMING_PRESET_PREVIEW[nextNamingPreset].fallback}</code>
+              </div>
             </form>
           )}
           <h3>{t.canonicalOrderTitle}</h3>

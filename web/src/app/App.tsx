@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { useLocaleMessages, usePreferredLocale } from '@dashboard-collections/framework/i18n-react'
 import { useReducedMotion } from '@dashboard-collections/framework/motion'
-import { ToastProvider, type SemanticStatus } from '@dashboard-collections/framework/overlays'
+import { ToastProvider, Drawer, type SemanticStatus } from '@dashboard-collections/framework/overlays'
+import {
+  DecisionFlow,
+  type DecisionFlowEdge,
+  type DecisionFlowStep,
+  type DecisionFlowTerminal,
+  type DecisionStepStatus,
+} from '@dashboard-collections/framework/flow'
 import { createSseLiveDataSource, useLiveDataSource } from '@dashboard-collections/framework/observability'
 import { useResolvedTheme } from '@dashboard-collections/framework/theme-react'
 import type { StudioSelection } from '@dashboard-collections/framework/settings'
@@ -21,6 +28,7 @@ import { ShellLayout, type NavItem, type NavTab } from '../components/ShellLayou
 import { DevicesSubscriptionsView } from '../features/DevicesSubscriptionsView.tsx'
 import { EndpointsView } from '../features/EndpointsView.tsx'
 import { FederationView } from '../features/FederationView.tsx'
+import { LiveFlowsView } from '../features/LiveFlowsView.tsx'
 import { OperationsView } from '../features/OperationsView.tsx'
 import { OverviewView, type OverviewSectionHealth } from '../features/OverviewView.tsx'
 import { RoutingView } from '../features/RoutingView.tsx'
@@ -116,6 +124,17 @@ export function App() {
   const [refreshTick, setRefreshTick] = useState(0)
 
   const [pendingOp, setPendingOp] = useState<PendingOperationRequest | null>(null)
+  const [inspectFlowsAlias, setInspectFlowsAlias] = useState<string | null>(null)
+  const [explainDrawer, setExplainDrawer] = useState<{
+    hubAlias: string
+    targetHost: string
+    finalSel: 'PROXY' | 'DIRECT'
+    gfwSel: 'PROXY' | 'DIRECT'
+    cnSel: 'PROXY' | 'DIRECT'
+    loading: boolean
+    error: string
+    result: Record<string, unknown> | null
+  } | null>(null)
 
   // Monotonic generation & AbortController refs preventing stale/out-of-order overwrites across switches
   const registryGenRef = useRef(0)
@@ -244,11 +263,69 @@ export function App() {
       if (activeInstance.product === 'outpost' || deploymentMode === 'combined') {
         list.push({ id: 'endpoints', label: t.navEndpoints, group: 'outpost' })
       }
+      // Outpost Live Proxy Flows ONLY in Outpost workspace (NEVER in Hub-Only or Hub workspace!)
+      if (activeInstance.product === 'outpost') {
+        list.push({ id: 'live-flows', label: t.navLiveFlows, group: 'outpost' })
+      }
       list.push({ id: 'operations', label: t.navOperations, group: 'system' })
     }
     list.push({ id: 'settings', label: t.navSettings, group: 'system' })
     return list
   }, [activeInstance, deploymentMode, t])
+
+  // Auto-exit Outpost-only live-flows tab if operator switches to a Hub instance
+  useEffect(() => {
+    if (activeTab === 'live-flows' && activeInstance && activeInstance.product !== 'outpost') {
+      setActiveTab('overview')
+    }
+  }, [activeTab, activeInstance])
+
+  const openExplainFromFlow = useCallback(
+    (
+      hubAlias: string,
+      targetHost: string,
+      sel: { final: 'PROXY' | 'DIRECT'; gfw: 'PROXY' | 'DIRECT'; cn: 'PROXY' | 'DIRECT' } = {
+        final: 'PROXY',
+        gfw: 'PROXY',
+        cn: 'DIRECT',
+      },
+    ) => {
+      setExplainDrawer({
+        hubAlias,
+        targetHost,
+        finalSel: sel.final,
+        gfwSel: sel.gfw,
+        cnSel: sel.cn,
+        loading: true,
+        error: '',
+        result: null,
+      })
+      void api
+        .explainRule(hubAlias, {
+          target: targetHost,
+          group_selection: { final: sel.final, gfw: sel.gfw, cn: sel.cn },
+        })
+        .then(res => {
+          setExplainDrawer(prev =>
+            prev && prev.hubAlias === hubAlias && prev.targetHost === targetHost
+              ? { ...prev, loading: false, result: res.data, error: '' }
+              : prev,
+          )
+        })
+        .catch(err => {
+          setExplainDrawer(prev =>
+            prev && prev.hubAlias === hubAlias && prev.targetHost === targetHost
+              ? {
+                  ...prev,
+                  loading: false,
+                  error: err instanceof ApiError ? `${err.code}: ${err.message}` : String(err),
+                }
+              : prev,
+          )
+        })
+    },
+    [],
+  )
 
   // Single aggregated same-origin SSE connection per tab via Framework createSseLiveDataSource
   const sseSource = useMemo(() => {
@@ -693,9 +770,22 @@ export function App() {
                 hiddenWidgets={preferences.hidden_widgets}
                 t={t}
                 onNavigate={setActiveTab}
+                onInspectOutpostFlows={alias => setInspectFlowsAlias(alias)}
                 onUpdateWidgets={(order, hidden) =>
                   void savePreferences({ ...preferences, widget_order: order, hidden_widgets: hidden })
                 }
+              />
+            )}
+
+            {activeTab === 'live-flows' && activeInstance?.product === 'outpost' && (
+              <LiveFlowsView
+                key={activeInstance.instance_id}
+                instance={activeInstance}
+                allInstances={instances}
+                canWrite={session.can_write && !journalLocked}
+                refreshTick={refreshTick}
+                t={t}
+                onExplainInHub={(hubAlias, targetHost) => openExplainFromFlow(hubAlias, targetHost)}
               />
             )}
 
@@ -719,12 +809,14 @@ export function App() {
               <FederationView
                 key={activeInstance.instance_id}
                 instance={activeInstance}
+                allInstances={instances}
                 telemetrySnapshot={sseSnap.data?.telemetry ?? null}
                 canWrite={session.can_write && !journalLocked}
                 effectiveMotion={motionState.effective}
                 refreshTick={refreshTick}
                 t={t}
                 onPlan={setPendingOp}
+                onInspectOutpostFlows={alias => setInspectFlowsAlias(alias)}
               />
             )}
 
@@ -758,6 +850,7 @@ export function App() {
                 refreshTick={refreshTick}
                 t={t}
                 onPlan={setPendingOp}
+                onInspectOutpostFlows={alias => setInspectFlowsAlias(alias)}
               />
             )}
 
@@ -804,6 +897,163 @@ export function App() {
             setRefreshTick(v => v + 1)
           }}
         />
+
+        {/* Expandable Outpost Live Flows Quick Drawer (accessible from Overview / Federation / Endpoints Outpost cards) */}
+        <Drawer
+          open={Boolean(inspectFlowsAlias)}
+          size="lg"
+          title={inspectFlowsAlias ? `${t.liveFlowsTitle} · ${inspectFlowsAlias}` : t.liveFlowsTitle}
+          onClose={() => setInspectFlowsAlias(null)}
+          closeLabel={t.close}
+        >
+          {(() => {
+            const targetOutpost = instances.find(i => i.alias === inspectFlowsAlias && i.product === 'outpost')
+            if (!targetOutpost) return null
+            return (
+              <LiveFlowsView
+                key={`drawer-${targetOutpost.instance_id}`}
+                instance={targetOutpost}
+                allInstances={instances}
+                canWrite={session.can_write && !journalLocked}
+                refreshTick={refreshTick}
+                compactDrawer={true}
+                t={t}
+                onExplainInHub={(hubAlias, targetHost) => openExplainFromFlow(hubAlias, targetHost)}
+              />
+            )
+          })()}
+        </Drawer>
+
+        {/* Combined-mode Hub Policy Explain Verification Drawer triggered from Outpost Live Flows */}
+        <Drawer
+          open={Boolean(explainDrawer)}
+          size="md"
+          title={
+            explainDrawer
+              ? `${t.liveFlowsExplainDrawerTitle} · ${explainDrawer.targetHost}`
+              : t.liveFlowsExplainDrawerTitle
+          }
+          onClose={() => setExplainDrawer(null)}
+          closeLabel={t.close}
+        >
+          {explainDrawer && (
+            <div className="live-flows-drawer-body" data-testid="hub-explain-drawer">
+              <p className="muted-text">
+                {t.liveFlowsExplainRunHint} <code>{explainDrawer.hubAlias}</code> →{' '}
+                <code>{explainDrawer.targetHost}</code>
+              </p>
+              <div className="routing-sim-bar">
+                <div className="inline-actions">
+                  <div className="btn-group" role="group">
+                    <span className="muted-text" style={{ alignSelf: 'center', marginRight: 4 }}>{t.routingSimFinal}:</span>
+                    {(['PROXY', 'DIRECT'] as const).map(v => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`btn small ${explainDrawer.finalSel === v ? 'primary' : 'ghost'}`}
+                        onClick={() =>
+                          openExplainFromFlow(explainDrawer.hubAlias, explainDrawer.targetHost, {
+                            final: v,
+                            gfw: explainDrawer.gfwSel,
+                            cn: explainDrawer.cnSel,
+                          })
+                        }
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="btn-group" role="group">
+                    <span className="muted-text" style={{ alignSelf: 'center', marginRight: 4 }}>{t.routingSimGfw}:</span>
+                    {(['PROXY', 'DIRECT'] as const).map(v => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`btn small ${explainDrawer.gfwSel === v ? 'primary' : 'ghost'}`}
+                        onClick={() =>
+                          openExplainFromFlow(explainDrawer.hubAlias, explainDrawer.targetHost, {
+                            final: explainDrawer.finalSel,
+                            gfw: v,
+                            cn: explainDrawer.cnSel,
+                          })
+                        }
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="btn-group" role="group">
+                    <span className="muted-text" style={{ alignSelf: 'center', marginRight: 4 }}>{t.routingSimCn}:</span>
+                    {(['DIRECT', 'PROXY'] as const).map(v => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`btn small ${explainDrawer.cnSel === v ? 'primary' : 'ghost'}`}
+                        onClick={() =>
+                          openExplainFromFlow(explainDrawer.hubAlias, explainDrawer.targetHost, {
+                            final: explainDrawer.finalSel,
+                            gfw: explainDrawer.gfwSel,
+                            cn: v,
+                          })
+                        }
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {explainDrawer.loading && <p role="status">{t.loading}</p>}
+              {explainDrawer.error && (
+                <div className="alert-box danger" role="alert">
+                  {explainDrawer.error}
+                </div>
+              )}
+              {explainDrawer.result && (() => {
+                const trace = explainDrawer.result.trace as Record<string, unknown> | undefined
+                const rawSteps = Array.isArray(trace?.steps) ? (trace.steps as Array<Record<string, unknown>>) : []
+                const rawEdges = Array.isArray(trace?.edges) ? (trace.edges as Array<Record<string, unknown>>) : []
+                const rawTerm = trace?.terminal as Record<string, unknown> | undefined
+                const steps: DecisionFlowStep[] = rawSteps.map((s, idx) => ({
+                  id: String(s.step_id ?? `step-${idx + 1}`),
+                  order: typeof s.order === 'number' ? s.order : idx + 1,
+                  stage: String(s.stage ?? 'rule'),
+                  kind: String(s.kind ?? 'rule'),
+                  label: String(s.label ?? s.step_id ?? 'step'),
+                  status: (String(s.status ?? 'unknown') as DecisionStepStatus),
+                  outcome: typeof s.target_action === 'string' ? s.target_action : undefined,
+                  reasonCode: typeof s.reason_code === 'string' ? s.reason_code : undefined,
+                }))
+                const edges: DecisionFlowEdge[] = rawEdges.map((e, idx) => ({
+                  id: String(e.edge_id ?? `edge-${idx}`),
+                  from: String(e.from_step ?? ''),
+                  to: String(e.to_step ?? ''),
+                  branch: (e.branch as DecisionFlowEdge['branch']) ?? 'next',
+                  active: Boolean(e.active),
+                }))
+                const terminal: DecisionFlowTerminal = {
+                  outcome: typeof rawTerm?.outcome === 'string' ? rawTerm.outcome : String(explainDrawer.result.decision ?? ''),
+                  label: t.explainMatchChain,
+                  completeness: rawTerm?.completeness === 'partial' ? 'partial' : 'complete',
+                  detail: typeof rawTerm?.rule === 'string' ? rawTerm.rule : String(explainDrawer.result.rule ?? ''),
+                }
+                return (
+                  <DecisionFlow
+                    title={`${explainDrawer.hubAlias} · ${explainDrawer.targetHost}`}
+                    mode="trace"
+                    modeLabel={t.routingFlowModeTrace}
+                    steps={steps}
+                    edges={edges}
+                    terminal={terminal}
+                    listToggleLabel={t.routingFlowListToggle}
+                    diagramToggleLabel={t.routingFlowDiagramToggle}
+                    inspectorTitle={t.routingFlowInspectorTitle}
+                  />
+                )
+              })()}
+            </div>
+          )}
+        </Drawer>
       </ShellLayout>
     </ToastProvider>
   )

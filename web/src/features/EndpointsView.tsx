@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Cpu, Pencil, RotateCcw } from 'lucide-react'
+import { Cpu, Pencil, Radio, RotateCcw } from 'lucide-react'
 import { api, ApiError, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
@@ -10,9 +10,10 @@ interface Props {
   refreshTick: number
   t: ConsoleMessages
   onPlan: (req: PendingOperationRequest) => void
+  onInspectOutpostFlows?: (outpostAlias: string) => void
 }
 
-export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan }: Props) {
+export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan, onInspectOutpostFlows }: Props) {
   const [endpoints, setEndpoints] = useState<Record<string, unknown>[]>([])
   const [cores, setCores] = useState<Record<string, unknown>[]>([])
   const [revision, setRevision] = useState('')
@@ -63,6 +64,16 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan }: Pr
           <h1 id="endpoints-heading">{t.endpointsTitle}</h1>
           <p className="subheading">{isOutpost ? t.neighborPidNote : t.observedCatalogNote}</p>
         </div>
+        {isOutpost && onInspectOutpostFlows && (
+          <button
+            type="button"
+            className="btn small primary"
+            data-testid="endpoints-inspect-flows-btn"
+            onClick={() => onInspectOutpostFlows(instance.alias)}
+          >
+            <Radio size={14} aria-hidden="true" /> {t.liveFlowsInspectDrawerBtn}
+          </button>
+        )}
       </header>
 
       {error && (

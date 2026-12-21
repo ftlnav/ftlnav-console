@@ -884,6 +884,54 @@
     border-color: var(--dc-border);
   }
 
+  /* 008D Outpost Live Flows, Routing Group Simulation & Naming Preset Preview */
+  .live-flows-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--dc-border);
+  }
+  .live-flows-drawer-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .routing-sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 8px 0;
+    padding: 8px 10px;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-card-radius, 6px);
+    background: color-mix(in srgb, var(--dc-accent) 4%, var(--dc-panel));
+  }
+  .naming-preset-preview {
+    padding: 6px 10px;
+    border: 1px dashed var(--dc-border);
+    border-radius: var(--dc-card-radius, 6px);
+    font-size: 0.78rem;
+    line-height: 1.6;
+    word-break: break-word;
+  }
+  .instance-tile-wrap {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 4px;
+    align-items: stretch;
+  }
+  .instance-tile-flow-btn {
+    justify-content: center;
+    font-size: 0.72rem;
+    padding: 2px 6px;
+  }
+
   /* Responsive Breakpoints */
   @media (max-width: 1120px) {
     .deck-workbench-grid,

@@ -56,7 +56,77 @@ export interface InstanceSummary {
     write_actions: string[]
     controlled_cli_only?: string[]
     permissions: string[]
+    live_flows?: LiveFlowCapabilities | null
+    client_routing?: ClientRoutingCapabilities | null
   }
+}
+
+export type LiveFlowMode = 'off' | 'on_demand' | 'always_on'
+
+export interface LiveFlowCapabilities {
+  supported: boolean
+  mode: LiveFlowMode
+  default_grace_secs: number
+  min_grace_secs: number
+  max_grace_secs: number
+  clear_on_idle: boolean
+  ring_capacity: number
+  max_ring_bytes: number
+  in_memory_only: boolean
+  persisted_to_disk: boolean
+  direct_traffic_observable: boolean
+}
+
+export interface LiveFlowEvent {
+  seq: number
+  observed_at: string
+  protocol: 'hysteria2' | 'vless_reality' | string
+  endpoint_id?: string | null
+  endpoint_label?: string | null
+  authorization_id?: string | null
+  target_host: string
+  target_port: number
+  network: 'tcp' | 'udp' | string
+  action: 'proxy' | string
+}
+
+export interface LiveFlowAuthOnline {
+  authorization_id: string
+  connections: number
+}
+
+export interface LiveFlowSnapshot {
+  mode: LiveFlowMode
+  capturing: boolean
+  lease_remaining_secs?: number | null
+  grace_secs: number
+  clear_on_idle: boolean
+  in_memory_only: boolean
+  persisted_to_disk: boolean
+  direct_traffic_observable: boolean
+  latest_seq: number
+  dropped_events: number
+  buffered_events: number
+  buffered_bytes: number
+  online_authorizations: LiveFlowAuthOnline[]
+  events: LiveFlowEvent[]
+}
+
+export type RoutingMode = 'client_managed' | 'hub_locked'
+export type GroupNamingPreset = 'minimal_en' | 'professional' | 'bilingual_emoji' | 'star_wars'
+
+export interface ClientRoutingCapabilities {
+  default_routing_mode: RoutingMode
+  supported_routing_modes: RoutingMode[]
+  default_group_naming_preset: GroupNamingPreset
+  supported_group_naming_presets: GroupNamingPreset[]
+  explain_group_simulation: boolean
+}
+
+export interface ExplainGroupSelection {
+  final?: 'PROXY' | 'DIRECT'
+  gfw?: 'PROXY' | 'DIRECT'
+  cn?: 'PROXY' | 'DIRECT'
 }
 
 export interface InstancesResponse {
@@ -483,7 +553,16 @@ export const api = {
       `/api/v1/instances/${encodeURIComponent(alias)}/rules/search`,
       { method: 'POST', body },
     ),
-  explainRule: (alias: string, body: { target: string; policy?: string; subscription_id?: string; overrides?: string[] }) =>
+  explainRule: (
+    alias: string,
+    body: {
+      target: string
+      policy?: string
+      subscription_id?: string
+      overrides?: string[]
+      group_selection?: ExplainGroupSelection
+    },
+  ) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/rules/explain`,
       { method: 'POST', body },
@@ -576,6 +655,56 @@ export const api = {
     request<{ revision: string; observed_at: string; data: { items: TelemetryEventItem[]; total: number } }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/telemetry/events?limit=${limit}`,
       { signal },
+    ),
+  getLiveFlows: (
+    alias: string,
+    params: {
+      since_seq?: number
+      limit?: number
+      protocol?: string
+      endpoint_id?: string
+      authorization_id?: string
+      network?: string
+      query?: string
+    } = {},
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams()
+    if (params.since_seq !== undefined) qs.set('since_seq', String(params.since_seq))
+    if (params.limit !== undefined) qs.set('limit', String(params.limit))
+    if (params.protocol) qs.set('protocol', params.protocol)
+    if (params.endpoint_id) qs.set('endpoint_id', params.endpoint_id)
+    if (params.authorization_id) qs.set('authorization_id', params.authorization_id)
+    if (params.network) qs.set('network', params.network)
+    if (params.query) qs.set('query', params.query)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<{ revision: string; observed_at: string; data: LiveFlowSnapshot }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/live-flows${suffix}`,
+      { signal },
+    )
+  },
+  touchLiveFlowsLease: (alias: string, ttl_secs?: number) =>
+    request<{ revision: string; observed_at: string; data: LiveFlowSnapshot }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/live-flows/lease`,
+      { method: 'POST', body: { action: 'touch', ...(ttl_secs !== undefined ? { ttl_secs } : {}) } },
+    ),
+  stopLiveFlowsLease: (alias: string, clear = true) =>
+    request<{ revision: string; observed_at: string; data: LiveFlowSnapshot }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/live-flows/lease`,
+      { method: 'POST', body: { action: 'stop', clear } },
+    ),
+  clearLiveFlows: (alias: string) =>
+    request<{ revision: string; observed_at: string; data: LiveFlowSnapshot }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/live-flows/clear`,
+      { method: 'POST' },
+    ),
+  configureLiveFlows: (
+    alias: string,
+    body: { mode: LiveFlowMode; grace_secs?: number; clear_on_idle?: boolean },
+  ) =>
+    request<{ revision: string; observed_at: string; data: LiveFlowSnapshot }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/live-flows/config`,
+      { method: 'PUT', body },
     ),
   getAudit: (alias: string, signal?: AbortSignal) =>
     request<{

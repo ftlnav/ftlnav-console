@@ -3,7 +3,14 @@ import { Download, KeyRound, Link2, Pause, Play, Plus, QrCode, RefreshCw, Shield
 import { QRDisplay, SecretReveal } from '@dashboard-collections/framework/delivery'
 import { Drawer, Modal, StatusBadge } from '@dashboard-collections/framework/overlays'
 import { DataTable, type DataTableColumn } from '@dashboard-collections/framework/table'
-import { api, ApiError, type DeliveryCapabilities, type InstanceSummary } from '../api/client.ts'
+import {
+  api,
+  ApiError,
+  type DeliveryCapabilities,
+  type GroupNamingPreset,
+  type InstanceSummary,
+  type RoutingMode,
+} from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
@@ -16,6 +23,31 @@ interface Props {
 }
 
 const POLICIES = ['default-proxy', 'default-direct', 'cn-whitelist-v1', 'gfw-blacklist-v1'] as const
+
+const SUB_NAMING_PREVIEW: Record<GroupNamingPreset, { proxy: string; final: string; gfw: string; cn: string; fallback: string }> = {
+  minimal_en: { proxy: 'PROXY', final: 'FINAL', gfw: 'GFW', cn: 'CN', fallback: 'FTL-FALLBACK' },
+  professional: {
+    proxy: 'Outbound-Proxy',
+    final: 'Default-Route',
+    gfw: 'Restricted-Net',
+    cn: 'CN-Direct',
+    fallback: 'Auto-Failover',
+  },
+  bilingual_emoji: {
+    proxy: '🚀 节点选择 (PROXY)',
+    final: '🐟 兜底分流 (FINAL)',
+    gfw: '🧱 受限名单 (GFW)',
+    cn: '🇨🇳 国内直连 (CN)',
+    fallback: '⚡ 自动容灾',
+  },
+  star_wars: {
+    proxy: '🚀 超空间跃迁 (Hyperdrive)',
+    final: '🌌 航线总控 (Navicomputer)',
+    gfw: '🛡️ 帝国封锁区 (Blockade)',
+    cn: '🪐 核心星区 (Core Worlds)',
+    fallback: '⚡ 千年隼优选 (Falcon)',
+  },
+}
 
 export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, onPlan }: Props) {
   const [users, setUsers] = useState<Record<string, unknown>[]>([])
@@ -97,6 +129,8 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const [wizDevId, setWizDevId] = useState('')
   const [wizDevName, setWizDevName] = useState('')
   const [wizPolicy, setWizPolicy] = useState<string>('cn-whitelist-v1')
+  const [wizRoutingMode, setWizRoutingMode] = useState<RoutingMode>('client_managed')
+  const [wizNamingPreset, setWizNamingPreset] = useState<GroupNamingPreset>('minimal_en')
   const [wizSelectedEndpoints, setWizSelectedEndpoints] = useState<string[]>([])
   const [wizExpiryMode, setWizExpiryMode] = useState<'indefinite' | 'days'>('indefinite')
   const [wizDays, setWizDays] = useState(30)
@@ -108,6 +142,8 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const [renameDraft, setRenameDraft] = useState('')
   const [editingSubId, setEditingSubId] = useState('')
   const [editPolicy, setEditPolicy] = useState<string>('cn-whitelist-v1')
+  const [editRoutingMode, setEditRoutingMode] = useState<RoutingMode>('client_managed')
+  const [editNamingPreset, setEditNamingPreset] = useState<GroupNamingPreset>('minimal_en')
   const [editOverrides, setEditOverrides] = useState('')
   const [editSelectedEndpoints, setEditSelectedEndpoints] = useState<string[]>([])
   const [exportSubId, setExportSubId] = useState('')
@@ -226,6 +262,13 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const startEditSub = (sub: Record<string, unknown>) => {
     setEditingSubId(String(sub.id))
     setEditPolicy(String(sub.policy ?? 'cn-whitelist-v1'))
+    setEditRoutingMode(sub.routing_mode === 'hub_locked' ? 'hub_locked' : 'client_managed')
+    const rawPreset = String(sub.effective_group_naming_preset ?? sub.group_naming_preset ?? 'minimal_en')
+    setEditNamingPreset(
+      rawPreset === 'professional' || rawPreset === 'bilingual_emoji' || rawPreset === 'star_wars'
+        ? rawPreset
+        : 'minimal_en',
+    )
     const ov = Array.isArray(sub.overrides) ? sub.overrides.map(String).join('\n') : ''
     setEditOverrides(ov)
     const sc = Array.isArray(sub.scope)
@@ -290,7 +333,21 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
         id: 'policy',
         header: t.policyLabel,
         sortValue: s => String(s.policy ?? ''),
-        render: s => <code className="nowrap-cell">{String(s.policy)}</code>,
+        render: s => {
+          const rMode = s.routing_mode === 'hub_locked' ? 'hub_locked' : 'client_managed'
+          const preset = String(s.effective_group_naming_preset ?? s.group_naming_preset ?? 'minimal_en')
+          return (
+            <div>
+              <code className="nowrap-cell">{String(s.policy)}</code>
+              <div className="pill-row" style={{ marginTop: 3 }}>
+                <span className={`pill nowrap-cell ${rMode === 'client_managed' ? 'good' : 'warn'}`}>
+                  {rMode === 'client_managed' ? 'client_managed' : 'hub_locked'}
+                </span>
+                <span className="pill nowrap-cell">{preset}</span>
+              </div>
+            </div>
+          )
+        },
       },
       {
         id: 'expiry',
@@ -790,6 +847,8 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                 ifRevision: revision || undefined,
                 payload: {
                   policy: editPolicy,
+                  routing_mode: editRoutingMode,
+                  group_naming_preset: editNamingPreset,
                   scope: parseScopes(editSelectedEndpoints),
                   overrides: parseOverrides(editOverrides),
                 },
@@ -801,16 +860,51 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
             <h3>
               {t.editSub}: <code>{editingSubId}</code>
             </h3>
-            <label>
-              <span>{t.policyLabel}</span>
-              <select value={editPolicy} onChange={e => setEditPolicy(e.target.value)}>
-                {POLICIES.map(p => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="wizard-grid">
+              <label>
+                <span>{t.routingModeLabel}</span>
+                <select
+                  value={editRoutingMode}
+                  onChange={e => setEditRoutingMode(e.target.value as RoutingMode)}
+                  data-testid="edit-routing-mode"
+                >
+                  <option value="client_managed">{t.routingModeClientManaged}</option>
+                  <option value="hub_locked">{t.routingModeHubLocked}</option>
+                </select>
+              </label>
+              <label>
+                <span>{t.namingPresetLabel}</span>
+                <select
+                  value={editNamingPreset}
+                  onChange={e => setEditNamingPreset(e.target.value as GroupNamingPreset)}
+                  data-testid="edit-naming-preset"
+                >
+                  <option value="minimal_en">{t.namingPresetMinimalEn}</option>
+                  <option value="professional">{t.namingPresetProfessional}</option>
+                  <option value="bilingual_emoji">{t.namingPresetBilingualEmoji}</option>
+                  <option value="star_wars">{t.namingPresetStarWars}</option>
+                </select>
+              </label>
+              <label>
+                <span>{t.policyLabel}</span>
+                <select value={editPolicy} onChange={e => setEditPolicy(e.target.value)}>
+                  {POLICIES.map(p => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="naming-preset-preview" data-testid="edit-naming-preview">
+              <span className="muted-text">{t.namingPresetPreviewLabel}:</span>{' '}
+              <code>{SUB_NAMING_PREVIEW[editNamingPreset].proxy}</code> ·{' '}
+              <code>{SUB_NAMING_PREVIEW[editNamingPreset].final}</code> ·{' '}
+              <code>{SUB_NAMING_PREVIEW[editNamingPreset].gfw}</code> ·{' '}
+              <code>{SUB_NAMING_PREVIEW[editNamingPreset].cn}</code> ·{' '}
+              <code>{SUB_NAMING_PREVIEW[editNamingPreset].fallback}</code>
+            </div>
+            <p className="muted-text">{t.namingPresetRefreshNotice}</p>
             <div className="checkbox-chips">
               {endpoints.map(ep => {
                 const key = `${String(ep.pair_id)}/${String(ep.id)}`
@@ -1018,6 +1112,8 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                 ...(wizUserId ? { user_id: wizUserId } : { user_name: wizUserName.trim() }),
                 ...(wizDevId ? { device_id: wizDevId } : { device_name: wizDevName.trim() }),
                 policy: wizPolicy,
+                routing_mode: wizRoutingMode,
+                group_naming_preset: wizNamingPreset,
                 scope,
                 ...(overrides.length > 0 ? { overrides } : {}),
                 ...(wizExpiryMode === 'indefinite' ? { indefinite: true } : { expires_at }),
@@ -1074,6 +1170,42 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
               />
             </label>
           )}
+
+          <label>
+            <span>{t.routingModeLabel}</span>
+            <select
+              value={wizRoutingMode}
+              onChange={e => setWizRoutingMode(e.target.value as RoutingMode)}
+              data-testid="wiz-routing-mode"
+            >
+              <option value="client_managed">{t.routingModeClientManaged}</option>
+              <option value="hub_locked">{t.routingModeHubLocked}</option>
+            </select>
+          </label>
+
+          <label>
+            <span>{t.namingPresetLabel}</span>
+            <select
+              value={wizNamingPreset}
+              onChange={e => setWizNamingPreset(e.target.value as GroupNamingPreset)}
+              data-testid="wiz-naming-preset"
+            >
+              <option value="minimal_en">{t.namingPresetMinimalEn}</option>
+              <option value="professional">{t.namingPresetProfessional}</option>
+              <option value="bilingual_emoji">{t.namingPresetBilingualEmoji}</option>
+              <option value="star_wars">{t.namingPresetStarWars}</option>
+            </select>
+          </label>
+
+          <div className="span-full naming-preset-preview" data-testid="wiz-naming-preview">
+            <span className="muted-text">{t.namingPresetPreviewLabel}:</span>{' '}
+            <code>{SUB_NAMING_PREVIEW[wizNamingPreset].proxy}</code> ·{' '}
+            <code>{SUB_NAMING_PREVIEW[wizNamingPreset].final}</code> ·{' '}
+            <code>{SUB_NAMING_PREVIEW[wizNamingPreset].gfw}</code> ·{' '}
+            <code>{SUB_NAMING_PREVIEW[wizNamingPreset].cn}</code> ·{' '}
+            <code>{SUB_NAMING_PREVIEW[wizNamingPreset].fallback}</code>
+            <small className="mono-sub" style={{ display: 'block', marginTop: 4 }}>{t.routingModeHint}</small>
+          </div>
 
           <label>
             <span>{t.policyLabel}</span>
@@ -1257,7 +1389,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                 } (${String(deliverSub.published_count ?? 0)}/${String(deliverSub.expected_count ?? 0)})`}
               />
               <span className="dc-muted">
-                {instance.alias} · gen {String(deliverSub.url_generation ?? 1)} · {String(deliverSub.id).slice(0, 12)}
+                {instance.alias} · gen {String(deliverSub.url_generation ?? 1)} · {String(deliverSub.routing_mode ?? 'client_managed')} · {String(deliverSub.effective_group_naming_preset ?? deliverSub.group_naming_preset ?? 'minimal_en')} · {String(deliverSub.id).slice(0, 12)}
               </span>
             </div>
 
