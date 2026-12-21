@@ -1,5 +1,5 @@
 import QRCode from 'qrcode'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Copy, Download, Eye, RefreshCw, ShieldAlert } from 'lucide-react'
 import { Modal, StatusBadge } from '@dashboard-collections/framework/overlays'
 import {
@@ -43,9 +43,24 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
   const [readBackNote, setReadBackNote] = useState('')
   const [operation, setOperation] = useState<OperationRecord | null>(null)
   const [delivery, setDelivery] = useState<DeliveryPayload | null>(null)
+  const [deliveryLoading, setDeliveryLoading] = useState(false)
   const [qrDataUrl, setQrDataUrl] = useState<string>('')
   const [deliveryCleared, setDeliveryCleared] = useState(false)
   const [copiedField, setCopiedField] = useState('')
+  const deliveryAbortRef = useRef<AbortController | null>(null)
+  const deliveryGenRef = useRef(0)
+
+  const abortAndClearDelivery = useCallback((markCleared = true) => {
+    deliveryGenRef.current += 1
+    if (deliveryAbortRef.current) {
+      deliveryAbortRef.current.abort()
+      deliveryAbortRef.current = null
+    }
+    setDeliveryLoading(false)
+    setDelivery(null)
+    setQrDataUrl('')
+    if (markCleared) setDeliveryCleared(true)
+  }, [])
 
   useEffect(() => {
     if (!request) return
@@ -61,8 +76,7 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
     setReadingBack(false)
     setReadBackNote('')
     setOperation(null)
-    setDelivery(null)
-    setQrDataUrl('')
+    abortAndClearDelivery(false)
     setDeliveryCleared(false)
     setCopiedField('')
 
@@ -98,28 +112,31 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
     }
   }, [request])
 
-  // Auto-clear one-time delivery secret view on window blur or 60-second timer.
+  // Auto-clear AND abort pending one-time delivery reveal on window blur, visibilitychange, or 60s timer (P0-04 / R05).
   useEffect(() => {
-    if (!delivery) return
-    const clearSecret = () => {
-      setDelivery(null)
-      setQrDataUrl('')
-      setDeliveryCleared(true)
+    if (!delivery && !deliveryLoading) return
+    const timer = delivery ? window.setTimeout(() => abortAndClearDelivery(true), 60_000) : undefined
+    const onBlur = () => abortAndClearDelivery(true)
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') abortAndClearDelivery(true)
     }
-    const timer = window.setTimeout(clearSecret, 60_000)
-    const onBlur = () => clearSecret()
     window.addEventListener('blur', onBlur)
+    document.addEventListener('visibilitychange', onVis)
     return () => {
-      window.clearTimeout(timer)
+      if (timer !== undefined) window.clearTimeout(timer)
       window.removeEventListener('blur', onBlur)
+      document.removeEventListener('visibilitychange', onVis)
     }
-  }, [delivery])
+  }, [delivery, deliveryLoading, abortAndClearDelivery])
+
+  useEffect(() => {
+    return () => abortAndClearDelivery(false)
+  }, [abortAndClearDelivery])
 
   if (!request) return null
 
   const handleClose = () => {
-    setDelivery(null)
-    setQrDataUrl('')
+    abortAndClearDelivery(false)
     onClose()
   }
 
@@ -192,9 +209,15 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
   }
 
   const handleRevealDelivery = async () => {
-    if (!operation) return
+    if (!operation || deliveryLoading) return
+    if (deliveryAbortRef.current) deliveryAbortRef.current.abort()
+    const ctrl = new AbortController()
+    deliveryAbortRef.current = ctrl
+    const gen = ++deliveryGenRef.current
+    setDeliveryLoading(true)
     try {
-      const res = await api.consumeDelivery(request.alias, operation.operation_id)
+      const res = await api.consumeDelivery(request.alias, operation.operation_id, ctrl.signal)
+      if (ctrl.signal.aborted || deliveryGenRef.current !== gen) return
       setDelivery(res.delivery)
       setDeliveryCleared(false)
       const qrSource =
@@ -208,12 +231,24 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
               })
             : ''
       if (qrSource) {
-        const dataUrl = await QRCode.toDataURL(qrSource, { width: 220, margin: 1 })
-        setQrDataUrl(dataUrl)
+        try {
+          const dataUrl = await QRCode.toDataURL(qrSource, { width: 220, margin: 4 })
+          if (!ctrl.signal.aborted && deliveryGenRef.current === gen) {
+            setQrDataUrl(dataUrl)
+          }
+        } catch {
+          if (!ctrl.signal.aborted && deliveryGenRef.current === gen) {
+            setQrDataUrl('')
+          }
+        }
       }
     } catch (err) {
+      if (ctrl.signal.aborted || deliveryGenRef.current !== gen) return
       setErrorText(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
       setPhase('error')
+    } finally {
+      if (deliveryAbortRef.current === ctrl) deliveryAbortRef.current = null
+      if (deliveryGenRef.current === gen) setDeliveryLoading(false)
     }
   }
 

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { Download, KeyRound, Link2, Pause, Play, Plus, QrCode, RefreshCw, ShieldOff, Trash2, Upload, UserPlus } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Download, KeyRound, Link2, Pause, Play, Plus, QrCode, RefreshCw, ShieldAlert, ShieldOff, Trash2, Upload, UserPlus } from 'lucide-react'
 import { QRDisplay, SecretReveal } from '@dashboard-collections/framework/delivery'
 import { Drawer, Modal, StatusBadge } from '@dashboard-collections/framework/overlays'
+import { DataTable, type DataTableColumn } from '@dashboard-collections/framework/table'
 import { api, ApiError, type DeliveryCapabilities, type InstanceSummary } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
@@ -27,31 +28,57 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const [error, setError] = useState('')
   const [deliveryCaps, setDeliveryCaps] = useState<DeliveryCapabilities | null>(null)
 
-  // Subscription Delivery Center Drawer (SD01-SD10): strictly ephemeral in-memory secret state
+  // Subscription Delivery Center Drawer (SD01-SD10 / R05-R07 / R14): strictly ephemeral in-memory secret state
   const [deliverSub, setDeliverSub] = useState<Record<string, unknown> | null>(null)
+  const [deliveryClientTab, setDeliveryClientTab] = useState<'clash' | 'pilot'>('clash')
   const [revealedUrl, setRevealedUrl] = useState<string | null>(null)
   const [revealedYaml, setRevealedYaml] = useState<string | null>(null)
   const [revealedNotice, setRevealedNotice] = useState<string>('')
   const [revealLoading, setRevealLoading] = useState(false)
   const [revealError, setRevealError] = useState('')
   const [importHolderUrl, setImportHolderUrl] = useState('')
+  const [selectedSubIds, setSelectedSubIds] = useState<Set<string>>(() => new Set())
   const revealGenRef = useRef(0)
+  const revealAbortRef = useRef<AbortController | null>(null)
 
-  const clearRevealedSecret = () => {
+  const clearRevealedSecret = useCallback(() => {
     revealGenRef.current += 1
+    if (revealAbortRef.current) {
+      revealAbortRef.current.abort()
+      revealAbortRef.current = null
+    }
+    setRevealLoading(false)
     setRevealedUrl(null)
     setRevealedYaml(null)
     setRevealedNotice('')
     setRevealError('')
-  }
+  }, [])
+
+  // Pre-request + active blur/visibility guard (P0-04 / R05 / R06):
+  // Immediately abort any in-flight reveal or clear displayed secret if tab loses focus/visibility.
+  useEffect(() => {
+    if ((!revealLoading && !revealedUrl) || typeof window === 'undefined') return
+    const onHide = () => clearRevealedSecret()
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') clearRevealedSecret()
+    }
+    window.addEventListener('blur', onHide)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.removeEventListener('blur', onHide)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [revealLoading, revealedUrl, clearRevealedSecret])
 
   // Clear any revealed secret immediately on instance switch or unmount
   useEffect(() => {
     clearRevealedSecret()
     setDeliverSub(null)
+    setDeliveryClientTab('clash')
     setImportHolderUrl('')
+    setSelectedSubIds(new Set())
     return () => clearRevealedSecret()
-  }, [instance.instance_id])
+  }, [instance.instance_id, clearRevealedSecret])
 
   // Debounce search input (300ms) so typing never triggers 4 API calls per keystroke (P0-04)
   useEffect(() => {
@@ -128,20 +155,29 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
 
   const handleRevealSubscription = async (sub: Record<string, unknown>, includeYaml: boolean) => {
     const subId = String(sub.id)
+    if (revealAbortRef.current) {
+      revealAbortRef.current.abort()
+    }
+    const ctrl = new AbortController()
+    revealAbortRef.current = ctrl
     const gen = ++revealGenRef.current
     const scopeInstanceId = instance.instance_id
     setRevealLoading(true)
     setRevealError('')
     try {
-      const ticket = await api.revealDelivery(instance.alias, {
-        subscription_id: subId,
-        expected_url_generation: typeof sub.url_generation === 'number' ? sub.url_generation : undefined,
-        include_yaml: includeYaml,
-        confirm: true,
-      })
-      if (revealGenRef.current !== gen || instance.instance_id !== scopeInstanceId) return
-      const consumed = await api.consumeDelivery(instance.alias, ticket.delivery_id)
-      if (revealGenRef.current !== gen || instance.instance_id !== scopeInstanceId) return
+      const ticket = await api.revealDelivery(
+        instance.alias,
+        {
+          subscription_id: subId,
+          expected_url_generation: typeof sub.url_generation === 'number' ? sub.url_generation : undefined,
+          include_yaml: includeYaml,
+          confirm: true,
+        },
+        ctrl.signal,
+      )
+      if (ctrl.signal.aborted || revealGenRef.current !== gen || instance.instance_id !== scopeInstanceId) return
+      const consumed = await api.consumeDelivery(instance.alias, ticket.delivery_id, ctrl.signal)
+      if (ctrl.signal.aborted || revealGenRef.current !== gen || instance.instance_id !== scopeInstanceId) return
       const content = (consumed.delivery?.content ?? {}) as Record<string, unknown>
       const urlVal = typeof content.url === 'string' ? content.url : null
       const yamlVal = typeof content.yaml === 'string' ? content.yaml : null
@@ -149,9 +185,10 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
       setRevealedYaml(yamlVal)
       setRevealedNotice(consumed.delivery?.notice ?? '')
     } catch (err) {
-      if (revealGenRef.current !== gen) return
+      if (ctrl.signal.aborted || revealGenRef.current !== gen) return
       setRevealError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
     } finally {
+      if (revealAbortRef.current === ctrl) revealAbortRef.current = null
       if (revealGenRef.current === gen) setRevealLoading(false)
     }
   }
@@ -196,6 +233,417 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
       : []
     setEditSelectedEndpoints(sc)
   }
+
+  const subColumns = useMemo<DataTableColumn<Record<string, unknown>>[]>(
+    () => [
+      {
+        id: 'device',
+        header: `ID / ${t.deviceLabel}`,
+        sortValue: s => `${String(s.user_name ?? '')}/${String(s.device_name ?? '')}`,
+        render: s => (
+          <div>
+            <strong>
+              {String(s.user_name ?? '')} / {String(s.device_name ?? '')}
+            </strong>
+            <small className="mono-sub">{String(s.id).slice(0, 12)}</small>
+          </div>
+        ),
+      },
+      {
+        id: 'phase',
+        header: t.colPhase,
+        sortValue: s => String(s.phase ?? ''),
+        render: s => {
+          const phase = String(s.phase)
+          return (
+            <div className="pill-row">
+              <span className={`pill nowrap-cell ${phase === 'active' ? 'good' : phase === 'suspended' ? 'warn' : 'danger'}`}>
+                {translateStatus(phase, t)}
+              </span>
+              {Boolean(s.expired) && <span className="pill nowrap-cell danger">{t.expired}</span>}
+              {typeof s.delivery_status === 'string' && (
+                <span
+                  className={`pill nowrap-cell ${
+                    s.delivery_status === 'managed'
+                      ? 'good'
+                      : s.delivery_status === 'unavailable' || s.delivery_status === 'revoked'
+                        ? 'danger'
+                        : 'warn'
+                  }`}
+                >
+                  {s.delivery_status === 'managed'
+                    ? t.deliveryStatusManaged
+                    : s.delivery_status === 'external_holder'
+                      ? t.deliveryStatusExternalHolder
+                      : s.delivery_status === 'missing'
+                        ? t.deliveryStatusMissing
+                        : s.delivery_status === 'unavailable'
+                          ? t.deliveryStatusUnavailable
+                          : translateStatus(String(s.delivery_status), t)}
+                </span>
+              )}
+            </div>
+          )
+        },
+      },
+      {
+        id: 'policy',
+        header: t.policyLabel,
+        sortValue: s => String(s.policy ?? ''),
+        render: s => <code className="nowrap-cell">{String(s.policy)}</code>,
+      },
+      {
+        id: 'expiry',
+        header: t.expiryLabel,
+        sortValue: s => (Boolean(s.indefinite) || s.expires_at === null ? '9999' : String(s.expires_at)),
+        render: s => (
+          <span className="nowrap-cell">
+            {Boolean(s.indefinite) || s.expires_at === null ? t.indefinite : String(s.expires_at)}
+          </span>
+        ),
+      },
+      {
+        id: 'scope',
+        header: t.colScopeBindings,
+        sortValue: s => Number(s.binding_count ?? 0),
+        render: s => (
+          <div>
+            <span className="nowrap-cell">
+              {Array.isArray(s.scope) ? s.scope.length : 0} {t.scopeEpUnit} · {String(s.binding_count ?? 0)} {t.scopeBindUnit}
+            </span>
+            {typeof s.published_count === 'number' && typeof s.expected_count === 'number' && (
+              <small className="mono-sub nowrap-cell">
+                {s.publication_status === 'ready'
+                  ? t.pubStatusReady
+                  : s.publication_status === 'pending'
+                    ? t.pubStatusPending
+                    : t.pubStatusInactive}{' '}
+                ({String(s.published_count)}/{String(s.expected_count)})
+              </small>
+            )}
+          </div>
+        ),
+      },
+      {
+        id: 'actions',
+        header: t.actions,
+        render: s => {
+          const id = String(s.id)
+          const phase = String(s.phase)
+          return (
+            <div className="row-actions">
+              {phase === 'active' && !Boolean(s.expired) && (
+                <button
+                  type="button"
+                  className="btn primary small nowrap-cell"
+                  data-testid={`deliver-sub-${id}`}
+                  onClick={() => {
+                    clearRevealedSecret()
+                    setDeliveryClientTab('clash')
+                    setImportHolderUrl('')
+                    setDeliverSub(s)
+                  }}
+                >
+                  <QrCode size={12} /> {t.deliverSubBtn}
+                </button>
+              )}
+              {writable && (
+                <>
+                  <button type="button" className="btn small nowrap-cell" onClick={() => startEditSub(s)}>
+                    {t.editSub}
+                  </button>
+                  {phase === 'active' ? (
+                    <button
+                      type="button"
+                      className="btn small nowrap-cell"
+                      onClick={() =>
+                        onPlan({
+                          alias: instance.alias,
+                          action: 'subscription.transition',
+                          resourceId: id,
+                          ifRevision: revision || undefined,
+                          payload: { phase: 'suspended' },
+                          title: t.pauseSub,
+                        })
+                      }
+                    >
+                      <Pause size={12} /> {t.pauseSub}
+                    </button>
+                  ) : phase === 'suspended' ? (
+                    <button
+                      type="button"
+                      className="btn small nowrap-cell"
+                      onClick={() =>
+                        onPlan({
+                          alias: instance.alias,
+                          action: 'subscription.transition',
+                          resourceId: id,
+                          ifRevision: revision || undefined,
+                          payload: { phase: 'active' },
+                          title: t.resumeSub,
+                        })
+                      }
+                    >
+                      <Play size={12} /> {t.resumeSub}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn small nowrap-cell"
+                    onClick={() =>
+                      onPlan({
+                        alias: instance.alias,
+                        action: 'subscription.rotate_url',
+                        resourceId: id,
+                        ifRevision: revision || undefined,
+                        payload: {},
+                        title: t.rotateUrl,
+                      })
+                    }
+                  >
+                    <Link2 size={12} /> {t.rotateUrl}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small nowrap-cell"
+                    onClick={() =>
+                      onPlan({
+                        alias: instance.alias,
+                        action: 'subscription.rotate_credentials',
+                        resourceId: id,
+                        ifRevision: revision || undefined,
+                        payload: {},
+                        title: t.rotateCreds,
+                      })
+                    }
+                  >
+                    <KeyRound size={12} /> {t.rotateCreds}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small nowrap-cell"
+                    onClick={() => {
+                      setExportSubId(id)
+                      setExportUrl('')
+                    }}
+                  >
+                    <RefreshCw size={12} /> {t.exportYamlBtn}
+                  </button>
+                  {phase !== 'revoked' && phase !== 'deleted' && (
+                    <button
+                      type="button"
+                      className="btn small danger nowrap-cell"
+                      onClick={() =>
+                        onPlan({
+                          alias: instance.alias,
+                          action: 'subscription.transition',
+                          resourceId: id,
+                          ifRevision: revision || undefined,
+                          payload: { phase: 'revoked' },
+                          title: t.revokeSub,
+                        })
+                      }
+                    >
+                      {t.revokeSub}
+                    </button>
+                  )}
+                  {phase === 'revoked' && (
+                    <button
+                      type="button"
+                      className="btn small danger nowrap-cell"
+                      onClick={() =>
+                        onPlan({
+                          alias: instance.alias,
+                          action: 'subscription.transition',
+                          resourceId: id,
+                          ifRevision: revision || undefined,
+                          payload: { phase: 'deleted' },
+                          title: t.deleteSub,
+                        })
+                      }
+                    >
+                      {t.deleteSub}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )
+        },
+      },
+    ],
+    [t, writable, instance.alias, revision, onPlan, clearRevealedSecret],
+  )
+
+  const userColumns = useMemo<DataTableColumn<Record<string, unknown>>[]>(
+    () => [
+      {
+        id: 'name',
+        header: t.colName,
+        sortValue: u => String(u.name ?? ''),
+        render: u => (
+          <div>
+            <strong>{String(u.name ?? '')}</strong>
+            <small className="mono-sub">{String(u.id).slice(0, 8)}</small>
+          </div>
+        ),
+      },
+      {
+        id: 'status',
+        header: t.colStatus,
+        sortValue: u => (u.deleting ? 'deleted' : u.disabled ? 'disabled' : 'enabled'),
+        render: u => (
+          <span className={`pill nowrap-cell ${u.disabled ? 'warn' : 'good'}`}>
+            {u.deleting ? t.deleted : u.disabled ? t.disabled : t.enabled}
+          </span>
+        ),
+      },
+      {
+        id: 'devices',
+        header: t.colDevices,
+        align: 'right',
+        sortValue: u => Number(u.device_count ?? 0),
+        render: u => String(u.device_count ?? 0),
+      },
+      {
+        id: 'actions',
+        header: t.actions,
+        render: u => {
+          const id = String(u.id)
+          const name = String(u.name)
+          const disabled = Boolean(u.disabled)
+          if (!writable) return <span className="muted-text">—</span>
+          return (
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn small nowrap-cell"
+                onClick={() => {
+                  setRenameTarget({ id, name })
+                  setRenameDraft(name)
+                }}
+              >
+                {t.renameUser}
+              </button>
+              <button
+                type="button"
+                className="btn small nowrap-cell"
+                onClick={() =>
+                  onPlan({
+                    alias: instance.alias,
+                    action: 'user.set_enabled',
+                    resourceId: id,
+                    ifRevision: revision || undefined,
+                    payload: { enabled: disabled },
+                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
+                  })
+                }
+              >
+                {disabled ? t.enableUser : t.disableUser}
+              </button>
+              <button
+                type="button"
+                className="btn small danger"
+                aria-label={`${t.deleteUser}: ${name}`}
+                onClick={() =>
+                  onPlan({
+                    alias: instance.alias,
+                    action: 'user.delete',
+                    resourceId: id,
+                    ifRevision: revision || undefined,
+                    payload: {},
+                    title: `${t.deleteUser}: ${name}`,
+                  })
+                }
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          )
+        },
+      },
+    ],
+    [t, writable, instance.alias, revision, onPlan],
+  )
+
+  const deviceColumns = useMemo<DataTableColumn<Record<string, unknown>>[]>(
+    () => [
+      {
+        id: 'name',
+        header: t.deviceLabel,
+        sortValue: d => String(d.name ?? ''),
+        render: d => (
+          <div>
+            <strong>{String(d.name ?? '')}</strong>
+            <small className="mono-sub">{String(d.id).slice(0, 8)}</small>
+          </div>
+        ),
+      },
+      {
+        id: 'user',
+        header: t.userLabel,
+        sortValue: d => String(d.user_name ?? ''),
+        render: d => String(d.user_name ?? ''),
+      },
+      {
+        id: 'status',
+        header: t.colStatus,
+        sortValue: d => (d.revoked ? 'revoked' : d.disabled ? 'disabled' : 'enabled'),
+        render: d => (
+          <span className={`pill nowrap-cell ${d.revoked ? 'danger' : d.disabled ? 'warn' : 'good'}`}>
+            {d.revoked ? t.revoked : d.disabled ? t.disabled : t.enabled}
+          </span>
+        ),
+      },
+      {
+        id: 'actions',
+        header: t.actions,
+        render: d => {
+          const id = String(d.id)
+          const name = String(d.name)
+          const disabled = Boolean(d.disabled)
+          if (!writable) return <span className="muted-text">—</span>
+          return (
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn small nowrap-cell"
+                onClick={() =>
+                  onPlan({
+                    alias: instance.alias,
+                    action: 'device.set_enabled',
+                    resourceId: id,
+                    ifRevision: revision || undefined,
+                    payload: { enabled: disabled },
+                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
+                  })
+                }
+              >
+                {disabled ? t.enableUser : t.disableUser}
+              </button>
+              <button
+                type="button"
+                className="btn small danger nowrap-cell"
+                onClick={() =>
+                  onPlan({
+                    alias: instance.alias,
+                    action: 'device.revoke',
+                    resourceId: id,
+                    ifRevision: revision || undefined,
+                    payload: { delete: false },
+                    title: `${t.revokeDevice}: ${name}`,
+                  })
+                }
+              >
+                <ShieldOff size={13} /> {t.revokeDevice}
+              </button>
+            </div>
+          )
+        },
+      },
+    ],
+    [t, writable, instance.alias, revision, onPlan],
+  )
 
   return (
     <section className="page-section" aria-labelledby="devices-heading">
@@ -255,231 +703,79 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
         </div>
       )}
 
-      {/* Subscriptions inventory table FRONT-AND-CENTER above the fold */}
-      <article className="panel">
+      {/* Subscriptions inventory table upgraded to Framework DataTable (R16: sort, filter, pagination, batch bar) */}
+      <article className="panel" data-testid="subscriptions-datatable-panel">
         <h2>
           {t.subscriptionsHeading} ({subs.length})
         </h2>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID / {t.deviceLabel}</th>
-                <th>{t.colPhase}</th>
-                <th>{t.policyLabel}</th>
-                <th>{t.expiryLabel}</th>
-                <th>{t.colScopeBindings}</th>
-                <th>{t.actions}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {subs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="muted-text">
-                    —
-                  </td>
-                </tr>
-              ) : (
-                subs.map(s => {
-                  const id = String(s.id)
-                  const phase = String(s.phase)
-                  const indefinite = Boolean(s.indefinite) || s.expires_at === null
-                  const expiryDisplay = indefinite ? t.indefinite : String(s.expires_at)
-                  return (
-                    <tr key={id}>
-                      <td>
-                        <strong>
-                          {String(s.user_name ?? '')} / {String(s.device_name ?? '')}
-                        </strong>
-                        <small className="mono-sub">{id.slice(0, 12)}</small>
-                      </td>
-                      <td>
-                        <span className={`pill ${phase === 'active' ? 'good' : phase === 'suspended' ? 'warn' : 'danger'}`}>
-                          {translateStatus(phase, t)}
-                        </span>
-                        {Boolean(s.expired) && <span className="pill danger">{t.expired}</span>}
-                        {typeof s.delivery_status === 'string' && (
-                          <span
-                            className={`pill ${
-                              s.delivery_status === 'managed'
-                                ? 'good'
-                                : s.delivery_status === 'unavailable' || s.delivery_status === 'revoked'
-                                  ? 'danger'
-                                  : 'warn'
-                            }`}
-                          >
-                            {s.delivery_status === 'managed'
-                              ? t.deliveryStatusManaged
-                              : s.delivery_status === 'external_holder'
-                                ? t.deliveryStatusExternalHolder
-                                : s.delivery_status === 'missing'
-                                  ? t.deliveryStatusMissing
-                                  : s.delivery_status === 'unavailable'
-                                    ? t.deliveryStatusUnavailable
-                                    : translateStatus(String(s.delivery_status), t)}
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        <code>{String(s.policy)}</code>
-                      </td>
-                      <td>{expiryDisplay}</td>
-                      <td>
-                        {Array.isArray(s.scope) ? s.scope.length : 0} {t.scopeEpUnit} · {String(s.binding_count ?? 0)} {t.scopeBindUnit}
-                        {typeof s.published_count === 'number' && typeof s.expected_count === 'number' && (
-                          <small className="mono-sub">
-                            {s.publication_status === 'ready'
-                              ? t.pubStatusReady
-                              : s.publication_status === 'pending'
-                                ? t.pubStatusPending
-                                : t.pubStatusInactive}{' '}
-                            ({String(s.published_count)}/{String(s.expected_count)})
-                          </small>
-                        )}
-                      </td>
-                      <td className="row-actions">
-                        {phase === 'active' && !Boolean(s.expired) && (
-                          <button
-                            type="button"
-                            className="btn primary small"
-                            data-testid={`deliver-sub-${id}`}
-                            onClick={() => {
-                              clearRevealedSecret()
-                              setImportHolderUrl('')
-                              setDeliverSub(s)
-                            }}
-                          >
-                            <QrCode size={12} /> {t.deliverSubBtn}
-                          </button>
-                        )}
-                        {writable && (
-                          <>
-                            <button type="button" className="btn small" onClick={() => startEditSub(s)}>
-                              {t.editSub}
-                            </button>
-                            {phase === 'active' ? (
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'subscription.transition',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { phase: 'suspended' },
-                                    title: t.pauseSub,
-                                  })
-                                }
-                              >
-                                <Pause size={12} /> {t.pauseSub}
-                              </button>
-                            ) : phase === 'suspended' ? (
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'subscription.transition',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { phase: 'active' },
-                                    title: t.resumeSub,
-                                  })
-                                }
-                              >
-                                <Play size={12} /> {t.resumeSub}
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="btn small"
-                              onClick={() =>
-                                onPlan({
-                                  alias: instance.alias,
-                                  action: 'subscription.rotate_url',
-                                  resourceId: id,
-                                  ifRevision: revision || undefined,
-                                  payload: {},
-                                  title: t.rotateUrl,
-                                })
-                              }
-                            >
-                              <Link2 size={12} /> {t.rotateUrl}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn small"
-                              onClick={() =>
-                                onPlan({
-                                  alias: instance.alias,
-                                  action: 'subscription.rotate_credentials',
-                                  resourceId: id,
-                                  ifRevision: revision || undefined,
-                                  payload: {},
-                                  title: t.rotateCreds,
-                                })
-                              }
-                            >
-                              <KeyRound size={12} /> {t.rotateCreds}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn small"
-                              onClick={() => {
-                                setExportSubId(id)
-                                setExportUrl('')
-                              }}
-                            >
-                              <RefreshCw size={12} /> {t.exportYamlBtn}
-                            </button>
-                            {phase !== 'revoked' && phase !== 'deleted' && (
-                              <button
-                                type="button"
-                                className="btn small danger"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'subscription.transition',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { phase: 'revoked' },
-                                    title: t.revokeSub,
-                                  })
-                                }
-                              >
-                                {t.revokeSub}
-                              </button>
-                            )}
-                            {phase === 'revoked' && (
-                              <button
-                                type="button"
-                                className="btn small danger"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'subscription.transition',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { phase: 'deleted' },
-                                    title: t.deleteSub,
-                                  })
-                                }
-                              >
-                                {t.deleteSub}
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  )
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable<Record<string, unknown>>
+          rows={subs}
+          columns={subColumns}
+          getRowId={s => String(s.id)}
+          density="compact"
+          pageSize={10}
+          selectable={writable}
+          selectedIds={selectedSubIds}
+          onSelectionChange={setSelectedSubIds}
+          searchPlaceholder={t.searchPlaceholder}
+          searchAccessor={s => `${String(s.user_name ?? '')} ${String(s.device_name ?? '')} ${String(s.policy ?? '')} ${String(s.id ?? '')}`}
+          filterLabel={t.colPhase}
+          allFilterLabel={t.allFilterOption}
+          prevLabel={t.prevPageBtn}
+          nextLabel={t.nextPageBtn}
+          filterOptions={[
+            { value: 'active', label: t.active },
+            { value: 'suspended', label: t.suspended },
+            { value: 'revoked', label: t.revoked },
+          ]}
+          filterAccessor={s => String(s.phase ?? '')}
+          toolbarExtra={
+            writable && selectedSubIds.size > 0 ? (
+              <div className="inline-actions" data-testid="sub-batch-bar">
+                <span className="pill info nowrap-cell">
+                  {t.batchSelectedLabel}: {selectedSubIds.size}
+                </span>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    const firstId = Array.from(selectedSubIds)[0]
+                    if (!firstId) return
+                    onPlan({
+                      alias: instance.alias,
+                      action: 'subscription.transition',
+                      resourceId: firstId,
+                      ifRevision: revision || undefined,
+                      payload: { phase: 'suspended' },
+                      title: `${t.batchPauseBtn} (${firstId.slice(0, 8)})`,
+                    })
+                  }}
+                >
+                  <Pause size={12} /> {t.batchPauseBtn}
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    const firstId = Array.from(selectedSubIds)[0]
+                    if (!firstId) return
+                    onPlan({
+                      alias: instance.alias,
+                      action: 'subscription.transition',
+                      resourceId: firstId,
+                      ifRevision: revision || undefined,
+                      payload: { phase: 'active' },
+                      title: `${t.batchResumeBtn} (${firstId.slice(0, 8)})`,
+                    })
+                  }}
+                >
+                  <Play size={12} /> {t.batchResumeBtn}
+                </button>
+              </div>
+            ) : undefined
+          }
+          emptyTitle={t.statusEmpty}
+        />
 
         {/* Inline subscription editor */}
         {writable && editingSubId && (
@@ -624,95 +920,16 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
               </button>
             </form>
           )}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t.colName}</th>
-                  <th>{t.colStatus}</th>
-                  <th>{t.colDevices}</th>
-                  <th>{t.actions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="muted-text">
-                      —
-                    </td>
-                  </tr>
-                ) : (
-                  users.map(u => {
-                    const id = String(u.id)
-                    const name = String(u.name)
-                    const disabled = Boolean(u.disabled)
-                    return (
-                      <tr key={id}>
-                        <td>
-                          <strong>{name}</strong>
-                          <small className="mono-sub">{id.slice(0, 8)}</small>
-                        </td>
-                        <td>
-                          <span className={`pill ${disabled ? 'warn' : 'good'}`}>
-                            {u.deleting ? t.deleted : disabled ? t.disabled : t.enabled}
-                          </span>
-                        </td>
-                        <td>{String(u.device_count ?? 0)}</td>
-                        <td className="row-actions">
-                          {writable && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() => {
-                                  setRenameTarget({ id, name })
-                                  setRenameDraft(name)
-                                }}
-                              >
-                                {t.renameUser}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'user.set_enabled',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { enabled: disabled },
-                                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
-                                  })
-                                }
-                              >
-                                {disabled ? t.enableUser : t.disableUser}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn small danger"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'user.delete',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: {},
-                                    title: `${t.deleteUser}: ${name}`,
-                                  })
-                                }
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+          <DataTable<Record<string, unknown>>
+            rows={users}
+            columns={userColumns}
+            getRowId={u => String(u.id)}
+            density="compact"
+            pageSize={8}
+            prevLabel={t.prevPageBtn}
+            nextLabel={t.nextPageBtn}
+            emptyTitle={t.statusEmpty}
+          />
         </article>
 
         <article className="panel">
@@ -762,85 +979,16 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
               </button>
             </form>
           )}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t.deviceLabel}</th>
-                  <th>{t.userLabel}</th>
-                  <th>{t.colStatus}</th>
-                  <th>{t.actions}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {devices.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="muted-text">
-                      —
-                    </td>
-                  </tr>
-                ) : (
-                  devices.map(d => {
-                    const id = String(d.id)
-                    const name = String(d.name)
-                    const disabled = Boolean(d.disabled)
-                    return (
-                      <tr key={id}>
-                        <td>
-                          <strong>{name}</strong>
-                          <small className="mono-sub">{id.slice(0, 8)}</small>
-                        </td>
-                        <td>{String(d.user_name ?? '')}</td>
-                        <td>
-                          <span className={`pill ${d.revoked ? 'danger' : disabled ? 'warn' : 'good'}`}>
-                            {d.revoked ? t.revoked : disabled ? t.disabled : t.enabled}
-                          </span>
-                        </td>
-                        <td className="row-actions">
-                          {writable && (
-                            <>
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'device.set_enabled',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { enabled: disabled },
-                                    title: `${disabled ? t.enableUser : t.disableUser}: ${name}`,
-                                  })
-                                }
-                              >
-                                {disabled ? t.enableUser : t.disableUser}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn small danger"
-                                onClick={() =>
-                                  onPlan({
-                                    alias: instance.alias,
-                                    action: 'device.revoke',
-                                    resourceId: id,
-                                    ifRevision: revision || undefined,
-                                    payload: { delete: false },
-                                    title: `${t.revokeDevice}: ${name}`,
-                                  })
-                                }
-                              >
-                                <ShieldOff size={13} /> {t.revokeDevice}
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+          <DataTable<Record<string, unknown>>
+            rows={devices}
+            columns={deviceColumns}
+            getRowId={d => String(d.id)}
+            density="compact"
+            pageSize={8}
+            prevLabel={t.prevPageBtn}
+            nextLabel={t.nextPageBtn}
+            emptyTitle={t.statusEmpty}
+          />
         </article>
       </div>
 
@@ -1113,118 +1261,176 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
               </span>
             </div>
 
-            {!deliveryCaps && (
-              <div className="banner info" role="status">
-                {t.deliveryLegacyNotice}
+            {/* Explicit Client Family Switcher (R14: Clash-Compatible vs Pilot SPEC_FROZEN_NOT_IMPLEMENTED) */}
+            <div className="delivery-client-tabs" role="tablist" aria-label={t.deliveryClientTargetLabel} data-testid="delivery-client-tabs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deliveryClientTab === 'clash'}
+                className={`btn small ${deliveryClientTab === 'clash' ? 'primary' : ''}`}
+                data-testid="delivery-client-clash"
+                onClick={() => setDeliveryClientTab('clash')}
+              >
+                {t.deliveryClientClashTab}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={deliveryClientTab === 'pilot'}
+                className={`btn small ${deliveryClientTab === 'pilot' ? 'primary' : ''}`}
+                data-testid="delivery-client-pilot"
+                onClick={() => {
+                  clearRevealedSecret()
+                  setDeliveryClientTab('pilot')
+                }}
+              >
+                {t.deliveryClientPilotTab}
+              </button>
+            </div>
+
+            {deliveryClientTab === 'pilot' ? (
+              <div className="pilot-frozen-card" data-testid="delivery-pilot-panel" role="region" aria-label={t.deliveryClientPilotTab}>
+                <div className="inline-actions">
+                  <ShieldAlert size={16} aria-hidden="true" />
+                  <StatusBadge status="unsupported" label={t.deliveryClientPilotBadge} />
+                </div>
+                <p>{t.deliveryClientPilotSummary}</p>
+                <p className="dc-muted">
+                  <code>
+                    {deliveryCaps?.pilot_pairing
+                      ? `${deliveryCaps.pilot_pairing.status} · v${deliveryCaps.pilot_pairing.spec_version} · ${deliveryCaps.pilot_pairing.uri_scheme} · <= ${deliveryCaps.pilot_pairing.max_bytes} B · ${deliveryCaps.pilot_pairing.ttl_secs}s TTL`
+                      : t.deliveryClientPilotSpecLine}
+                  </code>
+                </p>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={true}
+                  data-testid="delivery-pilot-disabled-btn"
+                >
+                  {t.deliveryClientPilotDisabledBtn}
+                </button>
               </div>
-            )}
-
-            {revealError && (
-              <div className="alert-box danger" role="alert">
-                {revealError}
-              </div>
-            )}
-
-            {deliveryCaps && Boolean(deliverSub.can_reveal) ? (
-              <>
-                <SecretReveal
-                  label={t.deliverySubUrlLabel}
-                  value={revealedUrl}
-                  scopeKey={`${instance.instance_id}:${String(deliverSub.id)}`}
-                  autoClearSec={60}
-                  clearOnBlur={true}
-                  loading={revealLoading}
-                  onReveal={() => void handleRevealSubscription(deliverSub, deliverSub.publication_status === 'ready')}
-                  onClear={clearRevealedSecret}
-                  revealLabel={t.deliveryRevealNow}
-                  hideLabel={t.deliveryHideClear}
-                  copyLabel={t.copy}
-                  copiedLabel={t.copied}
-                  warningNotice={t.deliveryBearerWarning}
-                />
-
-                {revealedUrl && (
-                  <QRDisplay
-                    value={revealedUrl}
-                    quietZone={4}
-                    sizePx={220}
-                    label={t.localQrAlt}
-                    downloadLabel={t.deliverySavePng}
-                    downloadFilename={`ftlnav-qr-${instance.alias}-${String(deliverSub.id).slice(0, 8)}.png`}
-                    notice={t.deliveryQrNotice}
-                  />
-                )}
-
-                {revealedYaml && (
-                  <div className="inline-actions">
-                    <button
-                      type="button"
-                      className="btn"
-                      data-testid="download-static-yaml-btn"
-                      onClick={() => downloadStaticYaml(String(deliverSub.id), revealedYaml)}
-                    >
-                      <Download size={14} /> {t.deliveryStaticYamlBtn}
-                    </button>
-                    <span className="dc-muted">{revealedNotice || t.deliveryYamlNotice}</span>
-                  </div>
-                )}
-              </>
             ) : (
               <>
-                <p className="dc-muted">{t.deliveryLostUrlHint}</p>
-                {writable && deliveryCaps?.supports_import && (
-                  <form
-                    className="grid-form"
-                    onSubmit={e => {
-                      e.preventDefault()
-                      if (!importHolderUrl.trim()) return
-                      onPlan({
-                        alias: instance.alias,
-                        action: 'subscription.delivery.import',
-                        resourceId: String(deliverSub.id),
-                        ifRevision: revision || undefined,
-                        payload: { url: importHolderUrl.trim() },
-                        title: `${t.deliveryImportHolderBtn} (${String(deliverSub.device_name ?? '')})`,
-                      })
-                      setImportHolderUrl('')
-                      setDeliverSub(null)
-                    }}
-                  >
-                    <label className="span-full">
-                      <span>{t.deliveryImportHolderBtn}</span>
-                      <input
-                        type="password"
-                        autoComplete="off"
-                        data-testid="holder-import-url-input"
-                        placeholder={t.deliveryImportPlaceholder}
-                        value={importHolderUrl}
-                        onChange={e => setImportHolderUrl(e.target.value)}
+                <p className="dc-muted">{t.deliveryClientClashHint}</p>
+
+                {!deliveryCaps && (
+                  <div className="banner info" role="status">
+                    {t.deliveryLegacyNotice}
+                  </div>
+                )}
+
+                {revealError && (
+                  <div className="alert-box danger" role="alert">
+                    {revealError}
+                  </div>
+                )}
+
+                {deliveryCaps && Boolean(deliverSub.can_reveal) ? (
+                  <>
+                    <SecretReveal
+                      label={t.deliverySubUrlLabel}
+                      value={revealedUrl}
+                      scopeKey={`${instance.instance_id}:${String(deliverSub.id)}:${deliveryClientTab}`}
+                      autoClearSec={60}
+                      clearOnBlur={true}
+                      loading={revealLoading}
+                      onReveal={() => void handleRevealSubscription(deliverSub, deliverSub.publication_status === 'ready')}
+                      onClear={clearRevealedSecret}
+                      onAbortPending={clearRevealedSecret}
+                      revealLabel={t.deliveryRevealNow}
+                      hideLabel={t.deliveryHideClear}
+                      copyLabel={t.copy}
+                      copiedLabel={t.copied}
+                      warningNotice={t.deliveryBearerWarning}
+                    />
+
+                    {revealedUrl && (
+                      <QRDisplay
+                        value={revealedUrl}
+                        quietZone={4}
+                        sizePx={220}
+                        label={t.localQrAlt}
+                        downloadLabel={t.deliverySavePng}
+                        downloadFilename={`ftlnav-qr-${instance.alias}-${String(deliverSub.id).slice(0, 8)}.png`}
+                        errorLabel={t.deliveryQrOverflowError}
+                        notice={t.deliveryQrNotice}
                       />
-                    </label>
-                    <div className="inline-actions span-full">
-                      <button type="submit" className="btn primary" data-testid="holder-import-submit">
-                        <Upload size={14} /> {t.deliveryImportSubmit}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn danger"
-                        data-testid="lost-url-rotate-btn"
-                        onClick={() => {
+                    )}
+
+                    {revealedYaml && (
+                      <div className="inline-actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          data-testid="download-static-yaml-btn"
+                          onClick={() => downloadStaticYaml(String(deliverSub.id), revealedYaml)}
+                        >
+                          <Download size={14} /> {t.deliveryStaticYamlBtn}
+                        </button>
+                        <span className="dc-muted">{revealedNotice || t.deliveryYamlNotice}</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <p className="dc-muted">{t.deliveryLostUrlHint}</p>
+                    {writable && deliveryCaps?.supports_import && (
+                      <form
+                        className="grid-form"
+                        onSubmit={e => {
+                          e.preventDefault()
+                          if (!importHolderUrl.trim()) return
                           onPlan({
                             alias: instance.alias,
-                            action: 'subscription.rotate_url',
+                            action: 'subscription.delivery.import',
                             resourceId: String(deliverSub.id),
                             ifRevision: revision || undefined,
-                            payload: {},
-                            title: t.rotateUrl,
+                            payload: { url: importHolderUrl.trim() },
+                            title: `${t.deliveryImportHolderBtn} (${String(deliverSub.device_name ?? '')})`,
                           })
+                          setImportHolderUrl('')
                           setDeliverSub(null)
                         }}
                       >
-                        <RefreshCw size={14} /> {t.rotateUrl}
-                      </button>
-                    </div>
-                  </form>
+                        <label className="span-full">
+                          <span>{t.deliveryImportHolderBtn}</span>
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            data-testid="holder-import-url-input"
+                            placeholder={t.deliveryImportPlaceholder}
+                            value={importHolderUrl}
+                            onChange={e => setImportHolderUrl(e.target.value)}
+                          />
+                        </label>
+                        <div className="inline-actions span-full">
+                          <button type="submit" className="btn primary" data-testid="holder-import-submit">
+                            <Upload size={14} /> {t.deliveryImportSubmit}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn danger"
+                            data-testid="lost-url-rotate-btn"
+                            onClick={() => {
+                              onPlan({
+                                alias: instance.alias,
+                                action: 'subscription.rotate_url',
+                                resourceId: String(deliverSub.id),
+                                ifRevision: revision || undefined,
+                                payload: {},
+                                title: t.rotateUrl,
+                              })
+                              setDeliverSub(null)
+                            }}
+                          >
+                            <RefreshCw size={14} /> {t.rotateUrl}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </>
                 )}
               </>
             )}
