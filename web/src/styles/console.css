@@ -902,22 +902,49 @@
       width: 100%;
     }
   }
-  @media (max-width: 420px) {
-    .shell-controls {
-      gap: 4px;
-      flex-wrap: nowrap;
-      width: 100%;
-      justify-content: space-between;
+  @media (max-width: 768px) {
+    .btn,
+    .btn.primary,
+    .dc-nav-item,
+    .dc-shell-mobile-trigger,
+    .dc-drawer-close,
+    .compact-select select,
+    .shell-controls .btn,
+    .shell-controls select {
+      min-height: 44px;
     }
-    .shell-controls .btn {
-      padding: 4px 7px;
-      min-height: 30px;
-      font-size: 0.75rem;
+    .dc-shell-mobile-trigger,
+    .dc-drawer-close {
+      min-width: 44px;
+    }
+    .shell-controls {
+      gap: 6px;
+      flex-wrap: wrap;
+      width: 100%;
     }
     .compact-select select {
-      max-width: 96px;
-      font-size: 0.74rem;
-      padding: 3px 5px;
+      max-width: 100%;
+      font-size: 0.82rem;
+      padding: 6px 8px;
+    }
+  }
+  @media (max-width: 420px) {
+    .shell-controls {
+      gap: 6px;
+      flex-wrap: wrap;
+      width: 100%;
+      justify-content: flex-start;
+    }
+    .shell-controls .btn {
+      padding: 6px 10px;
+      min-height: 44px;
+      font-size: 0.8rem;
+    }
+    .compact-select select {
+      max-width: 150px;
+      min-height: 44px;
+      font-size: 0.8rem;
+      padding: 6px 8px;
     }
     .kv-list div { grid-template-columns: 1fr; }
     .surface-shell .react-grid-layout {
