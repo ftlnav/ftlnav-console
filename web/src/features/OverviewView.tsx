@@ -68,7 +68,9 @@ function buildOverviewDocument(
   hiddenWidgets: string[],
   t: ConsoleMessages,
 ): DashboardDocument {
-  const visible = widgetOrder.filter(id => !hiddenWidgets.includes(id))
+  const visible = widgetOrder.filter(
+    id => !hiddenWidgets.includes(id) && !(instance?.product === 'outpost' && id === 'routing-policy'),
+  )
   const widgets = visible.map(id => {
     const type =
       id === 'federation-summary' || id === 'endpoint-status' || id === 'resource-telemetry'
@@ -662,12 +664,13 @@ export function OverviewView({
                 {inst.product === 'outpost' && inst.state === 'online' && onInspectOutpostFlows && (
                   <button
                     type="button"
-                    className="btn xs ghost instance-tile-flow-btn"
+                    className="btn ghost instance-tile-flow-btn"
                     data-testid={`overview-inspect-flows-${inst.alias}`}
+                    aria-label={`${t.liveFlowsInspectDrawerBtn} (${inst.alias})`}
                     title={t.liveFlowsInspectDrawerBtn}
                     onClick={() => onInspectOutpostFlows(inst.alias)}
                   >
-                    <Radio size={12} aria-hidden="true" /> {t.liveFlowsInspectDrawerBtn}
+                    <Radio size={13} aria-hidden="true" />
                   </button>
                 )}
               </div>
@@ -832,21 +835,27 @@ export function OverviewView({
                 missingLabel={t.unavailable}
               />
               <MetricCard
-                label={t.telemetryTitle}
+                label={locale === 'zh-CN' ? '24h 累计流量' : '24h Traffic'}
                 value={total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : null}
                 status={isMeasuredLive ? 'healthy' : 'unknown'}
                 statusLabel={
-                  liveUpBps !== null || liveDownBps !== null
-                    ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
-                    : t.telemetryQualityMissing
+                  isMeasuredLive
+                    ? locale === 'zh-CN'
+                      ? '活跃'
+                      : 'Active'
+                    : locale === 'zh-CN'
+                      ? '空闲'
+                      : 'Idle'
                 }
                 source={instance?.alias}
                 observedAt={telemetrySnapshot?.last_sample_at ?? observedAt}
                 missingLabel={t.telemetryQualityMissing}
                 detail={
-                  <button type="button" className="btn ghost xs" onClick={() => onNavigate?.('telemetry')}>
-                    {t.navTelemetry}
-                  </button>
+                  liveUpBps !== null || liveDownBps !== null ? (
+                    <span className="mono-sub">
+                      ↑ {formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ {formatUnitValue(liveDownBps ?? 0, 'bytes/s')}
+                    </span>
+                  ) : undefined
                 }
               />
             </DetailGrid>
@@ -878,14 +887,21 @@ export function OverviewView({
               />
             </article>
 
-            <EventTimeline
-              title={t.widgetRecentEvents}
-              events={timelineEvents}
-              emptyTitle={t.statusEmpty}
-              filterPlaceholder={t.searchPlaceholder}
-              detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
-              statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
-            />
+            {timelineEvents.length > 0 ? (
+              <EventTimeline
+                title={t.widgetRecentEvents}
+                events={timelineEvents}
+                emptyTitle={t.statusEmpty}
+                filterPlaceholder={t.searchPlaceholder}
+                detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+                statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
+              />
+            ) : (
+              <article className="panel">
+                <h2>{t.widgetRecentEvents}</h2>
+                <p className="muted-text">{t.statusEmpty}</p>
+              </article>
+            )}
           </div>
         </div>
       </section>
@@ -983,15 +999,20 @@ export function OverviewView({
         </div>
       </header>
 
-      <div className="panel" data-testid="live-telemetry-summary-bar">
-        <div className="inline-actions">
-          <StatusBadge status={isMeasuredLive ? 'healthy' : 'info'} label={t.navTelemetry} />
-          <span>
-            {liveUpBps !== null || liveDownBps !== null
-              ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')} · 24h: ${formatUnitValue(total24hBytes ?? 0, 'bytes')}`
-              : t.telemetryNoData}
-          </span>
-          {deploymentMode === 'combined' && <StatusBadge status="warning" label={t.authorityCombinedNote} />}
+      <div
+        className="panel"
+        data-testid="live-telemetry-summary-bar"
+        title={deploymentMode === 'combined' ? t.authorityCombinedNote : undefined}
+      >
+        <div className="inline-actions" style={{ justifyContent: 'space-between', width: '100%' }}>
+          <div className="inline-actions">
+            <StatusBadge status={isMeasuredLive ? 'healthy' : 'info'} label={t.navTelemetry} />
+            <span className="mono-sub" style={{ display: 'inline', fontSize: '0.82rem', color: 'var(--dc-text)' }}>
+              {liveUpBps !== null || liveDownBps !== null
+                ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')} · 24h: ${formatUnitValue(total24hBytes ?? 0, 'bytes')}`
+                : t.telemetryNoData}
+            </span>
+          </div>
           {onNavigate && (
             <button type="button" className="btn small" onClick={() => onNavigate('telemetry')}>
               {t.navTelemetry}

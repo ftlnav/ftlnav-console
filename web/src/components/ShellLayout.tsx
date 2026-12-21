@@ -275,19 +275,19 @@ export function ShellLayout({
     <>
       <span className="status-chip">{deploymentLabel}</span>
       {activeInstance && (
-        <>
-          <StatusBadge
-            status={instanceSemanticStatus(activeInstance.state)}
-            label={`${activeInstance.alias}: ${stateBadgeLabel(activeInstance.state, t)}`}
-          />
-          <span className="dc-muted">
-            {activeInstance.product.toUpperCase()} {activeInstance.product_version ?? ''}
-          </span>
-        </>
+        <StatusBadge
+          status={instanceSemanticStatus(activeInstance.state)}
+          label={`${stateBadgeLabel(activeInstance.state, t)}${activeInstance.product_version ? ` · v${activeInstance.product_version}` : ''}`}
+        />
       )}
       {!canWrite && <StatusBadge status="permission-denied" label={t.readOnlySessionBanner} />}
       {sseState && sseState !== 'idle' && (
-        <span className="sse-status-inline" data-testid="sse-status-chip" data-sse-state={sseState}>
+        <span
+          className="sse-status-inline"
+          data-testid="sse-status-chip"
+          data-sse-state={sseState}
+          title={sseCursor ? `SSE cursor: ${sseCursor}` : undefined}
+        >
           <StatusBadge
             status={
               sseState === 'live'
@@ -314,7 +314,6 @@ export function ShellLayout({
                           : t.sseClosed
             }
           />
-          {sseCursor && <code className="sse-cursor-tag">{sseCursor}</code>}
           {onToggleSsePause && (sseState === 'live' || sseState === 'paused' || sseState === 'stale') && (
             <button
               type="button"
