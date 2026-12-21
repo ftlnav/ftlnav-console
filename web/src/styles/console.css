@@ -30,7 +30,10 @@
     white-space: nowrap;
   }
 
-  .dc-app-shell, .console-app, .console-skin-body, .login-screen {
+  /* ============================================================================
+   * Unified Token Bridge & Density / Motion / Theme Controls on .dc-app-shell
+   * ============================================================================ */
+  .dc-app-shell, .console-skin-body, .login-screen {
     --canvas: var(--dc-canvas);
     --surface: var(--dc-surface, var(--dc-panel));
     --panel: var(--dc-panel);
@@ -44,31 +47,60 @@
     --good: var(--dc-success);
     --warn: var(--dc-warning);
     --danger: var(--dc-danger, var(--dc-critical, #ef5350));
-    min-height: 100dvh;
-    background: var(--canvas);
-    color: var(--text);
     font-family: var(--dc-font, system-ui, sans-serif);
-    font-size: 0.875rem;
+    font-size: 0.855rem;
     font-variant-numeric: tabular-nums;
   }
 
-  .console-app[data-density="compact"] {
+  .dc-app-shell[data-density="compact"] {
     font-size: 0.8125rem;
+    --dc-card-pad: 9px 11px;
+    --dc-kpi-min-h: 66px;
+    --dc-row-h: 32px;
   }
-
-  .console-app[data-density="dense"] {
+  .dc-app-shell[data-density="dense"] {
+    font-size: 0.775rem;
+    --dc-card-pad: 7px 10px;
+    --dc-kpi-min-h: 58px;
+    --dc-row-h: 28px;
+  }
+  .dc-app-shell[data-density="compact"] .table-wrap th,
+  .dc-app-shell[data-density="compact"] .table-wrap td {
+    padding: 5px 8px;
+  }
+  .dc-app-shell[data-density="dense"] .table-wrap th,
+  .dc-app-shell[data-density="dense"] .table-wrap td {
+    padding: 3px 7px;
     font-size: 0.78rem;
   }
 
-  .console-app[data-motion="reduced"] *,
-  .console-app[data-motion="reduced"] *::before,
-  .console-app[data-motion="reduced"] *::after {
-    transition: none !important;
-    animation: none !important;
+  .dc-app-shell[data-theme-mode="oled"] .dc-shell-topbar,
+  .dc-app-shell[data-theme-mode="oled"] .dc-shell-sidebar-desktop,
+  .dc-app-shell[data-theme-mode="oled"] .dc-shell-status-strip {
+    background: var(--dc-canvas);
+  }
+
+  /* Compact AppShell Header & Status Strip for Higher Above-the-Fold Density */
+  .dc-app-shell .dc-shell-topbar {
+    min-block-size: 48px;
+    padding: 5px 14px;
+    --dc-topbar-h: 48px;
+  }
+  .dc-app-shell .dc-shell-status-strip {
+    padding: 4px 14px;
+    gap: 8px;
+    font-size: 0.78rem;
+  }
+  .dc-app-shell .dc-shell-main {
+    padding: 10px 14px 20px;
+    gap: 10px;
   }
 
   /* Login Screen */
   .login-screen {
+    min-height: 100dvh;
+    background: var(--canvas);
+    color: var(--text);
     display: grid;
     place-items: center;
     padding: 20px;
@@ -78,282 +110,104 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 28px;
+    padding: 24px;
     display: grid;
-    gap: 14px;
+    gap: 12px;
   }
   .login-card h1 {
     margin: 0;
-    font-size: 1.4rem;
+    font-size: 1.35rem;
     letter-spacing: -0.025em;
   }
 
-  /* Brand */
+  /* Brand & Header Controls */
   .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     font-weight: 720;
     letter-spacing: -0.02em;
     white-space: nowrap;
   }
   .brand-mark {
     display: inline-grid;
-    grid-template-columns: repeat(2, 6px);
+    grid-template-columns: repeat(2, 5px);
     gap: 3px;
-    padding: 6px;
+    padding: 5px;
     border: 1px solid var(--accent);
     border-radius: 6px;
     background: var(--raised);
   }
   .brand-mark i {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
     background: var(--accent);
     border-radius: 1px;
   }
-  .brand-mark i:last-child {
-    opacity: 0.45;
-  }
+  .brand-mark i:last-child { opacity: 0.45; }
+  .brand-text { white-space: nowrap; }
 
-  /* Skin 1: Classic (topbar + horizontal primary tabs) */
-  .topbar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 56px;
-    padding: 0 14px;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
-    position: sticky;
-    top: 0;
-    z-index: 20;
-  }
-  .topbar .spacer {
-    display: none;
-  }
-  .topbar .shell-controls {
-    flex-shrink: 0;
-    flex-wrap: nowrap;
-  }
-  .console-app[data-appearance-mode="oled"] .topbar,
-  .console-app[data-appearance-mode="oled"] .deck-header,
-  .console-app[data-appearance-mode="oled"] .minimal-header {
-    background: var(--canvas);
-  }
-  .primary-tabs {
-    display: flex;
-    align-self: stretch;
-    gap: 2px;
-    overflow-x: auto;
-    min-width: 0;
-    flex: 1 1 auto;
-  }
-  .primary-tabs button {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--muted);
-    padding: 0 7px;
-    font-size: 0.81rem;
-    cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .primary-tabs button:hover {
-    color: var(--text);
-  }
-  .primary-tabs button[aria-current="page"] {
-    color: var(--text);
-    border-bottom-color: var(--accent);
-    font-weight: 620;
-  }
-
-  /* Skin 2: Command Deck (persistent left rail + telemetry header) */
-  .command-deck-layout {
-    display: grid;
-    grid-template-columns: 248px minmax(0, 1fr);
-    min-height: 100dvh;
-  }
-  .deck-sidebar {
-    background: var(--panel);
-    border-right: 1px solid var(--border);
-    padding: 16px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .deck-brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 4px 6px;
-  }
-  .deck-brand small {
-    display: block;
-    color: var(--muted);
-    font-size: 0.75rem;
-  }
-  .deck-telemetry-strip {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    padding: 8px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--raised);
-  }
-  .deck-nav {
-    display: grid;
-    gap: 4px;
-  }
-  .deck-nav button {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 9px 11px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    text-align: left;
-  }
-  .deck-nav button:hover {
-    background: var(--raised);
-    color: var(--text);
-  }
-  .deck-nav button[aria-current="page"] {
-    background: var(--raised);
-    border-color: var(--accent);
-    color: var(--text);
-    font-weight: 620;
-  }
-  .deck-content {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .deck-header {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 52px;
-    padding: 6px 16px;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
-    flex-wrap: wrap;
-  }
-  .deck-context {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .telemetry-split-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 12px;
-  }
-
-  /* Skin 3: Minimal (clean vertical index + focused linear column) */
-  .minimal-layout {
-    max-width: 1120px;
-    margin: 0 auto;
-    padding: 0 16px 40px;
-  }
-  .minimal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px 0;
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-  }
-  .minimal-body {
-    display: grid;
-    grid-template-columns: 185px minmax(0, 1fr);
-    gap: 24px;
-    margin-top: 20px;
-  }
-  .minimal-nav {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .minimal-nav button {
-    border: 0;
-    border-left: 2px solid transparent;
-    background: transparent;
-    color: var(--muted);
-    text-align: left;
-    padding: 7px 10px;
-    cursor: pointer;
-  }
-  .minimal-nav button[aria-current="page"] {
-    color: var(--text);
-    border-left-color: var(--accent);
-    font-weight: 650;
-  }
-  .minimal-main {
-    padding: 0 !important;
-  }
-  .minimal-stack {
-    display: grid;
-    gap: 12px;
-  }
-
-  /* Workspace & Controls */
-  .spacer {
-    flex: 1;
-  }
   .shell-controls {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
   }
+  .compact-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 0.78rem;
+  }
   .compact-select select {
-    min-height: 34px;
-    padding: 4px 8px;
+    min-height: 30px;
+    padding: 3px 8px;
     border-radius: 6px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--dc-control-border, var(--border));
     background: var(--raised);
     color: var(--text);
-    max-width: 180px;
+    max-width: 176px;
+    font-size: 0.8rem;
   }
-  .main-workspace {
-    max-width: 1680px;
-    margin: 0 auto;
-    padding: clamp(16px, 2.5vw, 36px) clamp(12px, 3vw, 44px) 48px;
-    display: grid;
-    gap: 16px;
+
+  /* Page Workspace & Compact Headers */
+  .console-skin-body {
+    min-height: auto;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
   }
   .page-section {
     display: grid;
-    gap: 16px;
+    gap: 10px;
     min-width: 0;
+    max-width: 100%;
   }
   .workspace-header {
     display: flex;
+    align-items: center;
     justify-content: space-between;
-    align-items: flex-end;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--dc-border);
+    min-width: 0;
   }
+  .workspace-header > div { min-width: 0; }
   .workspace-header h1 {
     margin: 0;
-    font-size: clamp(1.4rem, 2vw, 2rem);
-    letter-spacing: -0.03em;
+    font-size: 1.12rem;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
   }
   .subheading {
-    margin: 4px 0 0;
-    color: var(--muted);
+    margin: 2px 0 0;
+    font-size: 0.79rem;
+    color: var(--dc-muted);
+    overflow-wrap: anywhere;
   }
   .actions, .inline-actions, .row-actions {
     display: flex;
@@ -362,67 +216,177 @@
     flex-wrap: wrap;
   }
 
-  /* Cards & Panels */
-  .panel {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 16px;
-    display: grid;
-    align-content: start;
-    gap: 12px;
-    min-width: 0;
-  }
-  .console-app[data-card-style="flat"] .panel {
-    border-radius: 2px;
-    background: transparent;
-  }
-  .console-app[data-card-style="framed-compact"] .panel {
-    padding: 12px;
-    border-radius: 5px;
-  }
-  .panel h2 {
-    margin: 0;
-    font-size: 1.05rem;
+  /* Compact Global Multi-Instance Strip (all 4 skins) */
+  .global-inventory-bar {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: var(--dc-card-radius, 6px);
+    border: 1px solid var(--dc-card-border, var(--dc-border));
+    background: var(--dc-card-bg, var(--dc-panel));
+    min-width: 0;
+  }
+  .global-inventory-label {
+    font-size: 0.76rem;
+    font-weight: 650;
+    color: var(--dc-muted);
+    white-space: nowrap;
+    margin-right: 2px;
+  }
+  .global-inventory-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .instance-tile {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 9px;
+    border-radius: var(--dc-card-radius, 6px);
+    border: 1px solid var(--dc-border);
+    background: var(--dc-elevated);
+    color: var(--dc-text);
+    font-size: 0.79rem;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+  }
+  .instance-tile:hover {
+    border-color: var(--dc-accent);
+  }
+  .instance-tile.active {
+    border-color: var(--dc-accent);
+    background: color-mix(in srgb, var(--dc-accent) 14%, var(--dc-panel));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-accent) 40%, transparent);
+  }
+  .instance-tile-meta {
+    font-size: 0.72rem;
+    color: var(--dc-muted);
+    font-family: "Cascadia Mono", Consolas, monospace;
+  }
+
+  /* Cards, Panels & Responsive Multi-Column Grids */
+  .panel {
+    background: var(--dc-card-bg, var(--dc-panel));
+    border: 1px solid var(--dc-card-border, var(--dc-border));
+    border-radius: var(--dc-card-radius, 8px);
+    padding: var(--dc-card-pad, 11px 13px);
+    box-shadow: var(--dc-card-shadow, 0 1px 2px rgba(0, 0, 0, 0.12));
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .panel h2 {
+    margin: 0;
+    font-size: 0.93rem;
+    font-weight: 650;
+    color: var(--dc-text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .panel h3 {
-    margin: 6px 0 0;
-    font-size: 0.94rem;
+    margin: 4px 0 0;
+    font-size: 0.88rem;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .sub-panel {
-    border-top: 1px solid var(--border);
-    padding-top: 12px;
+    border-top: 1px solid var(--dc-border);
+    padding-top: 10px;
     display: grid;
-    gap: 10px;
+    gap: 8px;
   }
+  .collapsible-panel > summary {
+    cursor: pointer;
+    font-size: 0.92rem;
+    font-weight: 650;
+    color: var(--dc-text);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .collapsible-panel > summary::after {
+    content: '+';
+    color: var(--dc-muted);
+    font-family: "Cascadia Mono", Consolas, monospace;
+  }
+  .collapsible-panel[open] > summary::after {
+    content: '−';
+  }
+  .collapsible-panel[open] > summary {
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--dc-border);
+  }
+
+  /* Side-by-side grids stay 2-column cleanly on 1280px+ laptops even with expanded sidebar */
   .two-col-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
     align-items: start;
-    gap: 16px;
+    gap: 10px;
+    min-width: 0;
   }
-  .wizard-grid {
+  .split-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+    align-items: start;
+    gap: 10px;
+    min-width: 0;
   }
-  .span-full {
-    grid-column: 1 / -1;
+  .wizard-grid, .grid-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 10px;
+    min-width: 0;
   }
-  .meta-strip {
+  .span-full { grid-column: 1 / -1; }
+
+  /* Compact Telemetry Summary & Filter Toolbar */
+  .telemetry-notices {
     display: flex;
-    gap: 16px;
     flex-wrap: wrap;
-    font-size: 0.8125rem;
-    color: var(--muted);
-    padding: 8px 12px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--panel);
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+  }
+  .telemetry-compact-kpi {
+    display: grid;
+    gap: 8px;
+  }
+  .telemetry-filter-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--dc-card-radius, 6px);
+    border: 1px solid var(--dc-card-border, var(--dc-border));
+    background: var(--dc-card-bg, var(--dc-panel));
+  }
+  .telemetry-filter-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   /* Buttons & Inputs */
@@ -430,62 +394,58 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    min-height: 34px;
-    padding: 6px 12px;
+    gap: 5px;
+    min-height: 30px;
+    padding: 4px 10px;
     border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--raised);
-    color: var(--text);
+    border: 1px solid var(--dc-control-border, var(--dc-border));
+    background: var(--dc-elevated);
+    color: var(--dc-text);
     cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 500;
     white-space: nowrap;
+    transition: border-color 140ms ease, background 140ms ease;
   }
   .btn:hover:not(:disabled), .icon-btn:hover:not(:disabled) {
-    border-color: var(--accent);
+    border-color: var(--dc-accent);
+    background: color-mix(in srgb, var(--dc-accent) 12%, var(--dc-elevated));
   }
-  .btn:disabled {
-    opacity: 0.68;
-    cursor: not-allowed;
+  .btn:disabled { opacity: 0.65; cursor: not-allowed; }
+  .btn.primary,
+  .btn-group .btn.primary {
+    background: var(--dc-accent, #8c9eff) !important;
+    border-color: var(--dc-accent, #8c9eff) !important;
+    color: #0b1120 !important;
+    font-weight: 650;
   }
-  .btn.primary:disabled {
-    background: var(--raised);
-    border-color: var(--border);
-    color: var(--muted);
-    opacity: 0.85;
+  [data-theme-mode='light'] .btn.primary,
+  [data-theme-mode='light'] .btn-group .btn.primary {
+    color: #ffffff !important;
   }
-  .btn.primary {
-    background: var(--accent);
-    color: var(--accent-ink);
-    border-color: var(--accent);
-    font-weight: 620;
-  }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.06); }
+  .btn.primary:disabled { opacity: 0.6; }
   .btn.danger {
-    border-color: var(--danger);
-    color: var(--danger);
+    border-color: color-mix(in srgb, var(--dc-critical) 60%, var(--dc-border));
+    color: var(--dc-critical);
   }
-  .btn.ghost {
-    background: transparent;
-  }
-  .btn.small {
-    min-height: 28px;
-    padding: 3px 8px;
-    font-size: 0.78rem;
-  }
+  .btn.ghost { background: transparent; }
+  .btn.small { min-height: 26px; padding: 2px 8px; font-size: 0.76rem; }
+  .btn.xs { min-height: 23px; padding: 2px 7px; font-size: 0.72rem; }
+  .btn-group { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
   .inline-form {
     display: flex;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
     align-items: center;
   }
-  .stack-form {
-    display: grid;
-    gap: 10px;
-  }
+  .stack-form { display: grid; gap: 8px; }
   label {
     display: grid;
-    gap: 4px;
+    gap: 3px;
     color: var(--muted);
-    font-size: 0.8125rem;
+    font-size: 0.79rem;
   }
   input[type="text"],
   input[type="password"],
@@ -493,368 +453,415 @@
   input[type="number"],
   select,
   textarea {
-    min-height: 34px;
-    padding: 6px 10px;
+    min-height: 30px;
+    padding: 4px 9px;
     border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--raised);
-    color: var(--text);
+    border: 1px solid var(--dc-control-border, var(--dc-border));
+    background: var(--dc-elevated);
+    color: var(--dc-text);
     width: 100%;
     min-width: 0;
+    font-size: 0.81rem;
   }
-  .inline-form input, .inline-form select {
-    width: auto;
-    flex: 1 1 140px;
-  }
-  .search-input {
-    min-width: 200px;
-  }
+  .inline-form input, .inline-form select { width: auto; flex: 1 1 130px; }
+  .search-input { width: auto; min-width: 170px; max-width: 240px; }
   fieldset {
-    border: 1px solid var(--border);
+    border: 1px solid var(--dc-border);
     border-radius: 6px;
-    padding: 10px 12px;
+    padding: 8px 10px;
+    margin: 0;
   }
-  .checkbox-chips {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
+  .checkbox-chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .chip-check {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 9px;
-    border: 1px solid var(--border);
+    gap: 5px;
+    padding: 4px 8px;
+    border: 1px solid var(--dc-border);
     border-radius: 6px;
-    background: var(--raised);
-    color: var(--text);
+    background: var(--dc-elevated);
+    color: var(--dc-text);
     cursor: pointer;
+    font-size: 0.78rem;
   }
-  .confirm-check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--text);
-    cursor: pointer;
-  }
-  .confirm-check input {
-    width: auto;
-  }
+  .chip-check input, .confirm-check input { width: auto; }
+  .confirm-check { display: flex; align-items: center; gap: 8px; color: var(--dc-text); cursor: pointer; }
 
   /* Tables */
   .table-wrap {
+    width: 100%;
     overflow-x: auto;
-    max-width: 100%;
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-card-radius, 6px);
+    background: var(--dc-surface, var(--dc-panel));
   }
-  table {
+  .table-wrap table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.84rem;
+    font-size: 0.81rem;
   }
-  th, td {
+  .table-wrap th {
     text-align: left;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: top;
-  }
-  .console-app[data-density="compact"] th,
-  .console-app[data-density="compact"] td {
-    padding: 5px 8px;
-  }
-  th {
-    color: var(--muted);
+    padding: 6px 9px;
+    background: var(--dc-elevated);
+    color: var(--dc-muted);
     font-weight: 600;
+    border-bottom: 1px solid var(--dc-border);
     white-space: nowrap;
   }
+  .table-wrap td {
+    padding: 6px 9px;
+    border-bottom: 1px solid var(--dc-border);
+    vertical-align: middle;
+  }
+  .table-wrap tbody tr:last-child td { border-bottom: 0; }
+  .table-wrap tbody tr:hover { background: color-mix(in srgb, var(--dc-accent) 7%, transparent); }
   .mono-sub {
     display: block;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.74rem;
-    color: var(--muted);
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 0.72rem;
+    color: var(--dc-muted);
     overflow-wrap: anywhere;
   }
 
-  /* Status Pills & Banners */
-  .pill {
+  /* Status Pills, Banners & Misc */
+  .pill, .status-chip {
     display: inline-flex;
     align-items: center;
+    gap: 4px;
     padding: 2px 7px;
     border-radius: 999px;
-    border: 1px solid var(--border);
-    font-size: 0.74rem;
+    font-size: 0.73rem;
+    font-weight: 600;
+    border: 1px solid var(--dc-border);
+    background: var(--dc-elevated);
+    color: var(--dc-text);
     white-space: nowrap;
   }
-  .pill.good {
-    color: var(--good);
-    border-color: var(--good);
-  }
-  .pill.warn {
-    color: var(--warn);
-    border-color: var(--warn);
-  }
-  .pill.danger {
-    color: var(--danger);
-    border-color: var(--danger);
-  }
-  .pill.subtle {
-    color: var(--muted);
-  }
+  .pill.good { border-color: color-mix(in srgb, var(--dc-success) 55%, var(--dc-border)); color: var(--dc-success); }
+  .pill.warn { border-color: color-mix(in srgb, var(--dc-warning) 55%, var(--dc-border)); color: var(--dc-warning); }
+  .pill.danger { border-color: color-mix(in srgb, var(--dc-critical) 55%, var(--dc-border)); color: var(--dc-critical); }
+  .pill.subtle { color: var(--dc-muted); }
+
   .banner, .alert-box {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--panel);
+    gap: 8px;
+    padding: 8px 11px;
+    border-radius: var(--dc-card-radius, 6px);
+    border: 1px solid var(--dc-border);
+    background: var(--dc-panel);
+    font-size: 0.81rem;
     overflow-wrap: anywhere;
   }
-  .banner.warn, .alert-box.warn, .warn-border {
-    border-color: var(--warn);
-  }
-  .alert-box.danger {
-    border-color: var(--danger);
-    color: var(--danger);
-  }
-  .alert-box.good {
-    border-color: var(--good);
-  }
-  .inline-status {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-  }
-  .inline-status.good { color: var(--good); }
-  .inline-status.warn { color: var(--warn); }
-  .muted-text {
-    color: var(--muted);
-    margin: 0;
-  }
+  .banner.warn, .alert-box.warn, .warn-border { border-color: var(--dc-warning); }
+  .alert-box.danger { border-color: var(--dc-critical); color: var(--dc-critical); }
+  .alert-box.good { border-color: var(--dc-success); }
+  .muted-text { color: var(--dc-muted); margin: 0; font-size: 0.8rem; }
   .code-block {
     margin: 0;
-    padding: 10px 12px;
+    padding: 8px 10px;
     border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--canvas);
+    border: 1px solid var(--dc-border);
+    background: var(--dc-canvas);
     overflow-x: auto;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.78rem;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 0.76rem;
     white-space: pre-wrap;
     word-break: break-word;
   }
-  .kv-list {
-    margin: 0;
-    display: grid;
-    gap: 6px;
-  }
-  .kv-list div {
-    display: grid;
-    grid-template-columns: minmax(110px, 160px) minmax(0, 1fr);
-    gap: 8px;
-  }
-  .kv-list dt { color: var(--muted); }
+  .kv-list { margin: 0; display: grid; gap: 5px; }
+  .kv-list div { display: grid; grid-template-columns: minmax(100px, 145px) minmax(0, 1fr); gap: 8px; font-size: 0.81rem; }
+  .kv-list dt { color: var(--dc-muted); }
   .kv-list dd { margin: 0; overflow-wrap: anywhere; }
-  .plain-list {
-    margin: 0;
-    padding-left: 18px;
-    display: grid;
-    gap: 5px;
-  }
-  .plain-ordered {
-    margin: 0;
-    padding-left: 20px;
-    display: grid;
-    gap: 4px;
-  }
-  .sub-tabs {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
+  .plain-list { margin: 0; padding-left: 16px; display: grid; gap: 4px; font-size: 0.81rem; }
+  .plain-ordered { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 0.8rem; }
+  .sub-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
   .sub-tabs button {
-    padding: 7px 12px;
-    border: 1px solid var(--border);
+    padding: 5px 11px;
+    border: 1px solid var(--dc-border);
     border-radius: 6px;
-    background: var(--panel);
-    color: var(--muted);
+    background: var(--dc-panel);
+    color: var(--dc-muted);
     cursor: pointer;
+    font-size: 0.81rem;
   }
   .sub-tabs button[aria-current="page"] {
-    border-color: var(--accent);
-    color: var(--text);
+    border-color: var(--dc-accent);
+    background: color-mix(in srgb, var(--dc-accent) 12%, var(--dc-panel));
+    color: var(--dc-text);
     font-weight: 620;
   }
   .skin-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px;
   }
   .skin-card {
-    border: 1px solid var(--border);
+    border: 1px solid var(--dc-border);
     border-radius: 7px;
-    padding: 12px;
-    background: var(--raised);
+    padding: 11px;
+    background: var(--dc-elevated);
     display: grid;
-    gap: 8px;
+    gap: 7px;
   }
   .skin-card.selected {
-    border-color: var(--accent);
+    border-color: var(--dc-accent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-accent) 45%, transparent);
   }
-  .starter-pack-bar {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    margin-bottom: 10px;
+  .sse-status-inline { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .sse-cursor-tag {
+    font-size: 0.7rem;
+    color: var(--dc-muted);
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--dc-border);
   }
+  .spin { animation: console-spin 0.9s linear infinite; }
+  @keyframes console-spin { to { transform: rotate(360deg); } }
 
-  /* Dialog / Operation Modal */
+  /* Operation Modal & Delivery Drawer (overflow-safe) */
   .console-dialog {
-    width: min(calc(100vw - 24px), 640px);
+    width: min(calc(100vw - 24px), 620px);
     padding: 0;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--panel);
-    color: var(--text);
+    border: 1px solid var(--dc-border);
+    border-radius: var(--dc-card-radius, 10px);
+    background: var(--dc-panel);
+    color: var(--dc-text);
   }
-  .console-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.62);
-  }
-  .dialog-frame {
-    display: grid;
-    max-height: 90dvh;
-  }
+  .console-dialog::backdrop { background: rgba(0, 0, 0, 0.62); }
+  .dialog-frame { display: grid; max-height: 90dvh; }
   .dialog-header, .dialog-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 14px 16px;
-    border-bottom: 1px solid var(--border);
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--dc-border);
   }
-  .dialog-footer {
-    border-bottom: 0;
-    border-top: 1px solid var(--border);
-    justify-content: flex-end;
-  }
-  .dialog-header h2 {
-    margin: 0;
-    font-size: 1.05rem;
-  }
-  .dialog-body {
-    padding: 16px;
-    overflow-y: auto;
-    display: grid;
-    gap: 12px;
-  }
-  .kv-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 10px;
-  }
-  .kv-grid div {
-    display: grid;
-    gap: 2px;
-  }
-  .kv-grid span {
-    font-size: 0.75rem;
-    color: var(--muted);
-  }
+  .dialog-footer { border-bottom: 0; border-top: 1px solid var(--dc-border); justify-content: flex-end; }
+  .dialog-header h2 { margin: 0; font-size: 1rem; }
+  .dialog-body { padding: 14px; overflow-y: auto; display: grid; gap: 10px; min-width: 0; }
+  .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+  .kv-grid div { display: grid; gap: 2px; }
+  .kv-grid span { font-size: 0.74rem; color: var(--dc-muted); }
   .delivery-box {
-    border: 1px solid var(--accent);
+    border: 1px solid var(--dc-accent);
     border-radius: 8px;
-    padding: 14px;
+    padding: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    background: var(--dc-elevated);
+    min-width: 0;
+  }
+  .delivery-drawer-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .explain-chain { display: grid; gap: 5px; margin: 8px 0; }
+  .explain-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--dc-border);
+    background: var(--dc-elevated);
+    font-size: 0.8rem;
+  }
+
+  /* ============================================================================
+   * Four Structurally & Visually Distinct Full-App Skins
+   * (Uniformly takes over .panel AND all Framework .dc-* cards/shells/drawers!)
+   * ============================================================================ */
+
+  /* 1. Classic (balanced rounded cards + horizontal topbar) */
+  .dc-app-shell[data-skin="classic"] {
+    --dc-card-radius: 8px;
+    --dc-card-pad: 11px 13px;
+    --dc-card-border: var(--dc-border);
+    --dc-card-bg: var(--dc-panel);
+    --dc-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  }
+
+  /* 2. Command Deck (precision high-density workbench + deep left dock + asymmetric split) */
+  .dc-app-shell[data-skin="command-deck"] {
+    --dc-card-radius: 5px;
+    --dc-card-pad: 10px 12px;
+    --dc-card-border: color-mix(in srgb, var(--dc-accent) 26%, var(--dc-border));
+    --dc-card-bg: color-mix(in srgb, var(--dc-panel) 94%, var(--dc-accent) 2%);
+    --dc-card-shadow: inset 0 1px 0 color-mix(in srgb, var(--dc-accent) 14%, transparent);
+    --dc-sidebar-bg: color-mix(in srgb, var(--dc-canvas) 45%, var(--dc-panel));
+  }
+  .dc-app-shell[data-skin="command-deck"] .dc-shell-topbar {
+    border-bottom: 1px solid color-mix(in srgb, var(--dc-accent) 32%, var(--dc-border));
+  }
+  .dc-app-shell[data-skin="command-deck"] .dc-nav-item-active {
+    border-left: 3px solid var(--dc-accent);
+    border-radius: 4px;
+  }
+  .dc-app-shell[data-skin="command-deck"] .panel,
+  .dc-app-shell[data-skin="command-deck"] .dc-metric-card,
+  .dc-app-shell[data-skin="command-deck"] .dc-ts-card,
+  .dc-app-shell[data-skin="command-deck"] .dc-graph-card,
+  .dc-app-shell[data-skin="command-deck"] .dc-timeline,
+  .dc-app-shell[data-skin="command-deck"] .dc-diagnostics-panel {
+    border-top: 2px solid color-mix(in srgb, var(--dc-accent) 42%, var(--dc-border));
+  }
+  .deck-workbench-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
+    gap: 10px;
+    align-items: start;
+    min-width: 0;
+  }
+  .deck-main-col, .deck-side-col {
     display: grid;
     gap: 10px;
-    background: var(--raised);
+    min-width: 0;
   }
-  .secret-row {
-    display: flex;
-    align-items: flex-end;
-    gap: 8px;
-    flex-wrap: wrap;
+
+  /* 3. Flight HUD (original sci-fi FUI cockpit across EVERY page & card) */
+  .dc-app-shell[data-skin="flight-hud"] {
+    --dc-card-radius: 2px;
+    --dc-card-pad: 10px 12px;
+    --dc-card-border: color-mix(in srgb, var(--dc-accent) 48%, var(--dc-border));
+    --dc-card-bg: linear-gradient(135deg, color-mix(in srgb, var(--dc-accent) 8%, transparent) 0%, transparent 34%), var(--dc-panel);
+    --dc-card-shadow: 0 0 0 1px color-mix(in srgb, var(--dc-accent) 12%, transparent);
+    --dc-sidebar-bg: color-mix(in srgb, var(--dc-canvas) 75%, var(--dc-panel));
   }
-  .secret-row label {
-    flex: 1 1 240px;
+  .dc-app-shell[data-skin="flight-hud"] .dc-shell-main {
+    background-image:
+      linear-gradient(to right, color-mix(in srgb, var(--dc-accent) 9%, transparent) 1px, transparent 1px),
+      linear-gradient(to bottom, color-mix(in srgb, var(--dc-accent) 9%, transparent) 1px, transparent 1px);
+    background-size: 28px 28px;
   }
-  .qr-panel {
+  .dc-app-shell[data-skin="flight-hud"] .dc-shell-topbar {
+    border-bottom: 1px solid color-mix(in srgb, var(--dc-accent) 52%, var(--dc-border));
+    box-shadow: 0 1px 12px color-mix(in srgb, var(--dc-accent) 14%, transparent);
+  }
+  .dc-app-shell[data-skin="flight-hud"] .dc-nav-item-active {
+    border-radius: 2px;
+    border-color: var(--dc-accent);
+    box-shadow: inset 3px 0 0 var(--dc-accent);
+    font-family: "Cascadia Mono", Consolas, monospace;
+  }
+  .dc-app-shell[data-skin="flight-hud"] .panel,
+  .dc-app-shell[data-skin="flight-hud"] .dc-metric-card,
+  .dc-app-shell[data-skin="flight-hud"] .dc-ts-card,
+  .dc-app-shell[data-skin="flight-hud"] .dc-graph-card,
+  .dc-app-shell[data-skin="flight-hud"] .dc-timeline,
+  .dc-app-shell[data-skin="flight-hud"] .dc-diagnostics-panel,
+  .dc-app-shell[data-skin="flight-hud"] .dc-drawer {
+    position: relative;
+    border-radius: 2px;
+    border: 1px solid color-mix(in srgb, var(--dc-accent) 46%, var(--dc-border));
+    background:
+      linear-gradient(135deg, color-mix(in srgb, var(--dc-accent) 7%, transparent) 0%, transparent 32%),
+      var(--dc-panel);
+  }
+  .dc-app-shell[data-skin="flight-hud"] .panel::before,
+  .dc-app-shell[data-skin="flight-hud"] .dc-ts-card::before,
+  .dc-app-shell[data-skin="flight-hud"] .dc-graph-card::before,
+  .dc-app-shell[data-skin="flight-hud"] .dc-timeline::before,
+  .dc-app-shell[data-skin="flight-hud"] .dc-diagnostics-panel::before {
+    content: '';
+    position: absolute;
+    inset: -1px auto auto -1px;
+    width: 10px;
+    height: 10px;
+    border-top: 2px solid var(--dc-accent);
+    border-left: 2px solid var(--dc-accent);
+    pointer-events: none;
+  }
+  .dc-app-shell[data-skin="flight-hud"] .panel::after,
+  .dc-app-shell[data-skin="flight-hud"] .dc-ts-card::after,
+  .dc-app-shell[data-skin="flight-hud"] .dc-graph-card::after,
+  .dc-app-shell[data-skin="flight-hud"] .dc-timeline::after,
+  .dc-app-shell[data-skin="flight-hud"] .dc-diagnostics-panel::after {
+    content: '';
+    position: absolute;
+    inset: auto -1px -1px auto;
+    width: 10px;
+    height: 10px;
+    border-bottom: 2px solid var(--dc-accent);
+    border-right: 2px solid var(--dc-accent);
+    pointer-events: none;
+  }
+  .dc-app-shell[data-skin="flight-hud"] .workspace-header h1,
+  .dc-app-shell[data-skin="flight-hud"] .panel h2,
+  .dc-app-shell[data-skin="flight-hud"] .dc-ts-header h3,
+  .dc-app-shell[data-skin="flight-hud"] .dc-graph-header h3,
+  .dc-app-shell[data-skin="flight-hud"] .dc-timeline-header h3,
+  .dc-app-shell[data-skin="flight-hud"] .dc-diagnostics-header h3 {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .hud-three-col {
     display: grid;
-    justify-items: start;
+    grid-template-columns: minmax(180px, 220px) minmax(0, 1fr) minmax(180px, 220px);
+    gap: 10px;
+    align-items: start;
+  }
+  .hud-wing {
+    display: flex;
+    flex-direction: column;
     gap: 8px;
+    min-width: 0;
   }
-  .qr-panel img {
-    background: #ffffff;
-    padding: 8px;
-    border-radius: 6px;
+  .hud-center { min-width: 0; }
+
+  /* 4. Minimal (editorial hairline structure across EVERY page & card) */
+  .dc-app-shell[data-skin="minimal"] {
+    --dc-card-radius: 0px;
+    --dc-card-pad: 10px 4px;
+    --dc-card-border: transparent;
+    --dc-card-bg: transparent;
+    --dc-card-shadow: none;
+  }
+  .dc-app-shell[data-skin="minimal"] .panel,
+  .dc-app-shell[data-skin="minimal"] .dc-metric-card,
+  .dc-app-shell[data-skin="minimal"] .dc-ts-card,
+  .dc-app-shell[data-skin="minimal"] .dc-graph-card,
+  .dc-app-shell[data-skin="minimal"] .dc-timeline,
+  .dc-app-shell[data-skin="minimal"] .dc-diagnostics-panel {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--dc-border-strong, var(--dc-border));
+    border-bottom: 1px solid var(--dc-border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .dc-app-shell[data-skin="minimal"] .table-wrap {
+    border-radius: 2px;
+    border-color: var(--dc-border);
   }
 
-  .mobile-only {
-    display: none;
-  }
-  .spin {
-    animation: console-spin 0.9s linear infinite;
-  }
-  @keyframes console-spin {
-    to { transform: rotate(360deg); }
-  }
-
-  /* Responsive Narrow Screen (<=800px and <=390px) */
-  @media (max-width: 800px) {
-    .topbar {
-      flex-wrap: wrap;
-      padding: 8px 12px 0;
-      gap: 8px;
-    }
-    .primary-tabs {
-      order: 3;
-      flex-basis: 100%;
-    }
-    .command-deck-layout {
+  /* Responsive Breakpoints */
+  @media (max-width: 1120px) {
+    .deck-workbench-grid,
+    .hud-three-col {
       grid-template-columns: 1fr;
     }
-    .deck-sidebar {
-      display: none;
-      position: fixed;
-      inset: 0 auto 0 0;
-      width: min(82vw, 270px);
-      z-index: 40;
-    }
-    .deck-sidebar.open {
-      display: flex;
-    }
-    .mobile-only {
-      display: inline-flex;
-    }
-    .minimal-body {
+  }
+  @media (max-width: 840px) {
+    .two-col-grid,
+    .split-grid {
       grid-template-columns: 1fr;
-      gap: 12px;
     }
-    .minimal-nav {
-      flex-direction: row;
-      overflow-x: auto;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 6px;
-    }
-    .minimal-nav button {
-      border-left: 0;
-      border-bottom: 2px solid transparent;
-      white-space: nowrap;
-    }
-    .minimal-nav button[aria-current="page"] {
-      border-bottom-color: var(--accent);
+    .search-input {
+      min-width: 0;
+      max-width: 100%;
+      width: 100%;
     }
   }
-
   @media (max-width: 420px) {
-    .primary-tabs {
-      flex-wrap: wrap;
-      overflow-x: visible;
-      padding-bottom: 4px;
-    }
-    .primary-tabs button {
-      padding: 6px 8px;
-      font-size: 0.78rem;
-    }
     .shell-controls {
       gap: 4px;
       flex-wrap: nowrap;
@@ -864,16 +871,14 @@
     .shell-controls .btn {
       padding: 4px 7px;
       min-height: 30px;
-      font-size: 0.76rem;
+      font-size: 0.75rem;
     }
     .compact-select select {
       max-width: 96px;
-      font-size: 0.75rem;
-      padding: 4px 5px;
+      font-size: 0.74rem;
+      padding: 3px 5px;
     }
-    .kv-list div {
-      grid-template-columns: 1fr;
-    }
+    .kv-list div { grid-template-columns: 1fr; }
     .surface-shell .react-grid-layout {
       display: flex !important;
       flex-direction: column !important;
@@ -887,417 +892,15 @@
       height: auto !important;
     }
   }
-
-  /* 008A Four-skin & Flight HUD Cockpit Layouts */
-  .console-skin-body {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    min-width: 0;
-  }
-  .console-skin-body[data-card-style="flat"] .panel {
-    border-radius: 3px;
-    background: transparent;
-  }
-  .console-skin-body[data-card-style="framed-compact"] .panel {
-    padding: 12px;
-    border-radius: 5px;
-  }
-  .hud-three-col {
-    display: grid;
-    grid-template-columns: minmax(190px, 240px) minmax(0, 1fr) minmax(190px, 240px);
-    gap: 12px;
-    align-items: start;
-  }
-  .hud-wing {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    min-width: 0;
-  }
-  .hud-center {
-    min-width: 0;
-  }
-  .hud-telemetry-note {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 8px 10px;
-    border: 1px dashed var(--border);
-    border-radius: 4px;
-    font-size: 0.78rem;
-    color: var(--muted);
-  }
-  .status-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 8px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--panel);
-    font-size: 0.76rem;
-    font-weight: 600;
-  }
-  .brand-text {
-    white-space: nowrap;
-  }
-  .sse-status-inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .sse-cursor-tag {
-    font-size: 0.72rem;
-    color: var(--muted);
-    padding: 1px 5px;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-  }
-  .telemetry-notices {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-  }
-  .btn-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-  .btn.xs {
-    min-height: 24px;
-    padding: 2px 7px;
-    font-size: 0.72rem;
-  }
-  .panel-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-bottom: 6px;
-  }
-  .split-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(500px, 100%), 1fr));
-    gap: 16px;
-    align-items: start;
-    min-width: 0;
-  }
-  .page-section,
-  .workspace-header,
-  .workspace-header > div,
-  .telemetry-notices {
-    min-width: 0;
-    max-width: 100%;
-  }
-  .subheading {
-    overflow-wrap: anywhere;
-  }
-  @media (max-width: 800px) {
-    .split-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  @media (max-width: 1080px) {
-    .hud-three-col {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  /* ============================================================================
-   * 008C Compact Baseline, Surface Contract & Four Structurally Distinct Skins
-   * ============================================================================ */
-  .console-skin-body {
-    min-height: auto;
-    background: transparent;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .panel {
-    background: var(--dc-panel);
-    border: 1px solid var(--dc-border);
-    border-radius: var(--dc-radius, 8px);
-    padding: 14px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-  }
-  .panel h2 {
-    margin: 0 0 10px;
-    font-size: 0.96rem;
-    font-weight: 650;
-    color: var(--dc-text);
-  }
-  .workspace-header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--dc-border);
-  }
-  .workspace-header h1 {
-    margin: 0;
-    font-size: 1.2rem;
-    letter-spacing: -0.02em;
-  }
-  .subheading {
-    margin: 4px 0 0;
-    font-size: 0.82rem;
-    color: var(--dc-muted);
-  }
-  .table-wrap {
-    width: 100%;
-    overflow-x: auto;
-    border: 1px solid var(--dc-border);
-    border-radius: 6px;
-    background: var(--dc-surface, var(--dc-panel));
-  }
-  .table-wrap table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.83rem;
-  }
-  .table-wrap th {
-    text-align: left;
-    padding: 8px 10px;
-    background: var(--dc-elevated);
-    color: var(--dc-muted);
-    font-weight: 600;
-    border-bottom: 1px solid var(--dc-border);
-    white-space: nowrap;
-  }
-  .table-wrap td {
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--dc-border);
-    vertical-align: middle;
-  }
-  .table-wrap tbody tr:last-child td {
-    border-bottom: 0;
-  }
-  .table-wrap tbody tr:hover {
-    background: color-mix(in srgb, var(--dc-accent) 7%, transparent);
-  }
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 32px;
-    padding: 5px 11px;
-    border-radius: 6px;
-    border: 1px solid var(--dc-control-border, var(--dc-border));
-    background: var(--dc-elevated);
-    color: var(--dc-text);
-    cursor: pointer;
-    font-size: 0.82rem;
-    font-weight: 500;
-    transition: border-color 140ms ease, background 140ms ease;
-  }
-  .btn:hover:not(:disabled) {
-    border-color: var(--dc-accent);
-    background: color-mix(in srgb, var(--dc-accent) 12%, var(--dc-elevated));
-  }
-  .btn.primary,
-  .btn-group .btn.primary {
-    background: var(--dc-accent, #8c9eff) !important;
-    border-color: var(--dc-accent, #8c9eff) !important;
-    color: #0b1120 !important;
-    font-weight: 650;
-  }
-  [data-theme-mode='light'] .btn.primary,
-  [data-theme-mode='light'] .btn-group .btn.primary {
-    color: #ffffff !important;
-  }
-  .btn.primary:hover:not(:disabled) {
-    filter: brightness(1.06);
-  }
-  .btn.danger {
-    border-color: color-mix(in srgb, var(--dc-critical) 60%, var(--dc-border));
-    color: var(--dc-critical);
-  }
-  .btn.small {
-    min-height: 28px;
-    padding: 3px 9px;
-    font-size: 0.78rem;
-  }
-  .search-input,
-  .inline-form input,
-  .inline-form select,
-  .grid-form input,
-  .grid-form select,
-  .grid-form textarea,
-  .compact-select select {
-    min-height: 32px;
-    padding: 5px 9px;
-    border-radius: 6px;
-    border: 1px solid var(--dc-control-border, var(--dc-border));
-    background: var(--dc-elevated);
-    color: var(--dc-text);
-    font-size: 0.83rem;
-  }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 0.74rem;
-    font-weight: 600;
-    border: 1px solid var(--dc-border);
-    background: var(--dc-elevated);
-    color: var(--dc-text);
-  }
-  .pill.good { border-color: color-mix(in srgb, var(--dc-success) 55%, var(--dc-border)); color: var(--dc-success); }
-  .pill.warn { border-color: color-mix(in srgb, var(--dc-warning) 55%, var(--dc-border)); color: var(--dc-warning); }
-  .pill.danger { border-color: color-mix(in srgb, var(--dc-critical) 55%, var(--dc-border)); color: var(--dc-critical); }
-
-  /* Global Multi-Instance Strip */
-  .global-inventory-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 10px;
-  }
-  .instance-tile {
-    display: grid;
-    gap: 6px;
-    padding: 10px 12px;
-    border-radius: 7px;
-    border: 1px solid var(--dc-border);
-    background: var(--dc-panel);
-    text-align: left;
-    cursor: pointer;
-    transition: border-color 140ms ease, transform 140ms ease;
-  }
-  .instance-tile:hover {
-    border-color: var(--dc-accent);
-  }
-  .instance-tile.active {
-    border-color: var(--dc-accent);
-    background: color-mix(in srgb, var(--dc-accent) 10%, var(--dc-panel));
-  }
-  .instance-tile-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-
-  /* Skin 1: Classic — Balanced 2-col operational panels */
-  .skin-classic .panel {
-    border-radius: 8px;
-  }
-
-  /* Skin 2: Command Deck — High-density workbench with crisp dock separation */
-  .skin-command-deck .panel {
-    border-radius: 6px;
-    border-color: color-mix(in srgb, var(--dc-accent) 22%, var(--dc-border));
-  }
-  .skin-command-deck .deck-workbench-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1.85fr) minmax(270px, 0.95fr);
-    gap: 14px;
-    align-items: start;
-  }
-  @media (max-width: 1120px) {
-    .skin-command-deck .deck-workbench-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  /* Skin 3: Minimal — Crisp editorial hairline structure (NEVER bare unstyled text!) */
-  .skin-minimal .panel {
-    background: var(--dc-surface, var(--dc-panel));
-    border: 0;
-    border-top: 1px solid var(--dc-border-strong, var(--dc-border));
-    border-bottom: 1px solid var(--dc-border);
-    border-radius: 0;
-    box-shadow: none;
-    padding: 12px 4px;
-  }
-  .skin-minimal .table-wrap {
-    border-radius: 2px;
-    border-color: var(--dc-border);
-  }
-
-  /* Skin 4: Flight HUD — Original sci-fi precision FUI sectors */
-  .skin-flight-hud .panel {
-    position: relative;
-    border-radius: 2px;
-    border: 1px solid color-mix(in srgb, var(--dc-accent) 42%, var(--dc-border));
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--dc-accent) 7%, transparent) 0%, transparent 32%),
-      var(--dc-panel);
-  }
-  .skin-flight-hud .panel::before {
-    content: '';
-    position: absolute;
-    inset: -1px auto auto -1px;
-    width: 12px;
-    height: 12px;
-    border-top: 2px solid var(--dc-accent);
-    border-left: 2px solid var(--dc-accent);
-    pointer-events: none;
-  }
-  .skin-flight-hud .panel::after {
-    content: '';
-    position: absolute;
-    inset: auto -1px -1px auto;
-    width: 12px;
-    height: 12px;
-    border-bottom: 2px solid var(--dc-accent);
-    border-right: 2px solid var(--dc-accent);
-    pointer-events: none;
-  }
-  .skin-flight-hud .workspace-header h1 {
-    font-family: "Cascadia Mono", Consolas, monospace;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-  .hud-sector-grid {
-    display: grid;
-    grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1.6fr) minmax(240px, 0.9fr);
-    gap: 12px;
-    align-items: start;
-  }
-  @media (max-width: 1180px) {
-    .hud-sector-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-  .explain-chain {
-    display: grid;
-    gap: 6px;
-    margin: 10px 0;
-  }
-  .explain-step {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--dc-border);
-    background: var(--dc-elevated);
-    font-size: 0.82rem;
-  }
-  .delivery-drawer-body {
-    display: grid;
-    gap: 14px;
-  }
 }
 
-/* Classic topbar: prevent clipping 8-item nav & logout wrap on 1280px–1560px viewports (unlayered to override Framework defaults cleanly) */
+/* Classic topbar: prevent clipping 8-item nav & logout wrap on 1280px–1560px viewports */
 @media (min-width: 841px) and (max-width: 1560px) {
   .dc-app-shell[data-shell='topbar'] .dc-shell-topbar,
   .dc-app-shell[data-skin='classic'] .dc-shell-topbar {
     flex-wrap: wrap;
-    row-gap: 6px;
-    padding: 6px 14px;
+    row-gap: 5px;
+    padding: 5px 14px;
   }
   .dc-app-shell[data-shell='topbar'] .dc-shell-topbar-left,
   .dc-app-shell[data-skin='classic'] .dc-shell-topbar-left {
@@ -1314,7 +917,7 @@
     order: 3;
     flex: 1 0 100%;
     border-top: 1px solid var(--dc-border);
-    padding-top: 5px;
+    padding-top: 4px;
     overflow-x: visible;
   }
 }

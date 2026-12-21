@@ -378,10 +378,10 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
         </article>
       </div>
 
-      {/* Stage & Activate operator manifest */}
+      {/* Stage & Activate operator manifest (collapsible to keep main policy/browser/explain above fold) */}
       {writable && (
-        <article className="panel">
-          <h2>{t.stageRules} / {t.activateRules}</h2>
+        <details className="panel collapsible-panel">
+          <summary>{t.stageRules} / {t.activateRules}</summary>
           <div className="two-col-grid">
             <form
               className="stack-form"
@@ -432,7 +432,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
               </button>
             </form>
           </div>
-        </article>
+        </details>
       )}
     </section>
   )

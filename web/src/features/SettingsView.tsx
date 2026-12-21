@@ -156,7 +156,7 @@ export function SettingsView({
         <div>
           <h1 id="settings-heading">{t.settingsTitle}</h1>
           <p className="subheading">
-            @dashboard-collections/framework 0.4.0-rc.2 (MIT) · {activeSkin.schema}
+            @dashboard-collections/framework 0.5.0-rc.2 (MIT) · {activeSkin.schema}
           </p>
         </div>
         <div className="actions">

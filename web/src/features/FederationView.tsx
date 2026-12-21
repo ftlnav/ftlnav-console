@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Check, Link, Plus, ShieldOff, XCircle } from 'lucide-react'
 import { formatUnitValue } from '@dashboard-collections/framework/charts'
 import { GraphView, type GraphEdge, type GraphNode } from '@dashboard-collections/framework/graph'
-import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
+import { Modal, StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
 import { api, ApiError, type InstanceSummary, type TelemetrySnapshot } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
@@ -46,6 +46,10 @@ export function FederationView({
   const [grantEndpoints, setGrantEndpoints] = useState<string[]>([])
   const [grantQuota, setGrantQuota] = useState(32)
   const [grantTtl, setGrantTtl] = useState(604800)
+
+  // Hub Approve Pair Modal (replaces blocking window.prompt)
+  const [approveTarget, setApproveTarget] = useState<{ id: string; code: string } | null>(null)
+  const [approveCode, setApproveCode] = useState('')
 
   const writable = canWrite && instance.write_supported
   const isHub = instance.product === 'hub'
@@ -241,28 +245,29 @@ export function FederationView({
 
       {/* Control Plane / Data Plane Federation Graph synced with Pairs Table */}
       <div data-testid="federation-graph-section">
-        <div className="panel-toolbar">
-          <div className="btn-group" role="group" aria-label="Federation graph plane">
-            <button
-              type="button"
-              className={`btn small ${plane === 'control' ? 'primary' : 'ghost'}`}
-              data-testid="fed-plane-control"
-              onClick={() => setPlane('control')}
-            >
-              {t.graphPlaneControl}
-            </button>
-            <button
-              type="button"
-              className={`btn small ${plane === 'data' ? 'primary' : 'ghost'}`}
-              data-testid="fed-plane-data"
-              onClick={() => setPlane('data')}
-            >
-              {t.graphPlaneData}
-            </button>
-          </div>
-        </div>
         <GraphView
           title={plane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
+          maxHeight={280}
+          headerActions={
+            <div className="btn-group" role="group" aria-label="Federation graph plane">
+              <button
+                type="button"
+                className={`btn small ${plane === 'control' ? 'primary' : 'ghost'}`}
+                data-testid="fed-plane-control"
+                onClick={() => setPlane('control')}
+              >
+                {t.graphPlaneControl}
+              </button>
+              <button
+                type="button"
+                className={`btn small ${plane === 'data' ? 'primary' : 'ghost'}`}
+                data-testid="fed-plane-data"
+                onClick={() => setPlane('data')}
+              >
+                {t.graphPlaneData}
+              </button>
+            </div>
+          }
           nodes={fedNodes}
           edges={fedEdges}
           selectedNodeId={selectedPairKey ? `pair-${selectedPairKey}` : null}
@@ -362,20 +367,9 @@ export function FederationView({
                             type="button"
                             className="btn small primary"
                             onClick={() => {
-                              const code = window.prompt(
-                                `${t.comparisonCode}:`,
-                                String(p.comparison_code ?? ''),
-                              )
-                              if (code && code.trim()) {
-                                onPlan({
-                                  alias: instance.alias,
-                                  action: 'federation.approve',
-                                  resourceId: id,
-                                  ifRevision: revision || undefined,
-                                  payload: { code: code.trim() },
-                                  title: `${t.approvePair} ${id.slice(0, 8)}`,
-                                })
-                              }
+                              const preset = String(p.comparison_code ?? '')
+                              setApproveTarget({ id, code: preset })
+                              setApproveCode(preset)
                             }}
                           >
                             <Check size={13} /> {t.approvePair}
@@ -659,6 +653,50 @@ export function FederationView({
           </table>
         </div>
       </article>
+      <Modal
+        open={Boolean(approveTarget)}
+        title={approveTarget ? `${t.approvePair} (${approveTarget.id.slice(0, 8)})` : t.approvePair}
+        size="sm"
+        onClose={() => setApproveTarget(null)}
+        closeLabel={t.close}
+      >
+        {approveTarget && (
+          <form
+            className="stack-form"
+            onSubmit={e => {
+              e.preventDefault()
+              if (!approveCode.trim()) return
+              onPlan({
+                alias: instance.alias,
+                action: 'federation.approve',
+                resourceId: approveTarget.id,
+                ifRevision: revision || undefined,
+                payload: { code: approveCode.trim() },
+                title: `${t.approvePair} ${approveTarget.id.slice(0, 8)}`,
+              })
+              setApproveTarget(null)
+            }}
+          >
+            <label>
+              <span>{t.comparisonCode}</span>
+              <input
+                type="text"
+                value={approveCode}
+                onChange={e => setApproveCode(e.target.value)}
+                data-testid="approve-pair-code-input"
+              />
+            </label>
+            <div className="inline-actions">
+              <button type="submit" className="btn primary" disabled={!approveCode.trim()}>
+                {t.planAction}
+              </button>
+              <button type="button" className="btn" onClick={() => setApproveTarget(null)}>
+                {t.cancel}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </section>
   )
 }

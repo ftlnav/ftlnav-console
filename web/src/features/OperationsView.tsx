@@ -377,8 +377,8 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
           </article>
         )}
 
-        {/* Diagnostics & Safe Settings-Only Backup */}
-        <article className="panel">
+        {/* Diagnostics & Safe Settings-Only Backup (no double-boxed outer .panel) */}
+        <div className="telemetry-compact-kpi">
           <DiagnosticsPanel
             title={t.diagnosticsTitle}
             checks={diagnosticChecks}
@@ -405,7 +405,7 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
               </button>
             </div>
           )}
-        </article>
+        </div>
       </div>
 
       {/* Controlled Native CLI Handoff */}

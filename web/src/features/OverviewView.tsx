@@ -636,11 +636,11 @@ export function OverviewView({
 
   const globalInventoryStrip =
     allInstances.length > 1 ? (
-      <section className="panel" aria-label={t.workspaceGlobal} data-testid="global-instance-inventory">
-        <h2>
+      <section className="global-inventory-bar" aria-label={t.workspaceGlobal} data-testid="global-instance-inventory">
+        <span className="global-inventory-label">
           {t.workspaceGlobal} ({allInstances.length})
-        </h2>
-        <div className="global-inventory-grid">
+        </span>
+        <div className="global-inventory-pills">
           {allInstances.map(inst => {
             const isActive = inst.instance_id === instance?.instance_id
             return (
@@ -651,12 +651,10 @@ export function OverviewView({
                 data-testid={`global-tile-${inst.alias}`}
                 onClick={() => onSelectInstance?.(inst.alias)}
               >
-                <div className="instance-tile-head">
-                  <strong>{inst.alias}</strong>
-                  <StatusBadge status={instanceSemanticStatus(inst.state)} label={stateBadgeLabel(inst.state, t)} />
-                </div>
-                <span className="dc-muted">
-                  {inst.product.toUpperCase()} · {inst.instance_id.slice(0, 8)} · {inst.product_version ?? '—'}
+                <strong>{inst.alias}</strong>
+                <StatusBadge status={instanceSemanticStatus(inst.state)} label={stateBadgeLabel(inst.state, t)} />
+                <span className="instance-tile-meta">
+                  {inst.product.toUpperCase()} · {inst.instance_id.slice(0, 6)}
                 </span>
               </button>
             )
@@ -714,9 +712,10 @@ export function OverviewView({
               </div>
 
               <div className="hud-center">
-                <div className="panel-toolbar">{planeToggle}</div>
                 <GraphView
                   title={graphPlane === 'data' ? t.graphPlaneData : t.hudTopologyTitle}
+                  headerActions={planeToggle}
+                  maxHeight={260}
                   nodes={topoNodes}
                   edges={topoEdges}
                   motion={effectiveMotion}
@@ -755,32 +754,34 @@ export function OverviewView({
             </div>
           </HudFrame>
 
-          <HudFrame title={t.attentionItems} status={alerts.length > 0 ? 'warning' : 'healthy'} statusLabel={`${alerts.length}`}>
-            <AlertList
-              alerts={alerts}
-              acknowledgedIds={ackedAlerts}
-              onAcknowledge={id => setAckedAlerts(prev => new Set(prev).add(id))}
-              acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
-              acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
-              emptyTitle={t.noAttentionItems}
-            />
-          </HudFrame>
+          <div className="two-col-grid">
+            <HudFrame title={t.attentionItems} status={alerts.length > 0 ? 'warning' : 'healthy'} statusLabel={`${alerts.length}`}>
+              <AlertList
+                alerts={alerts}
+                acknowledgedIds={ackedAlerts}
+                onAcknowledge={id => setAckedAlerts(prev => new Set(prev).add(id))}
+                acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
+                acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
+                emptyTitle={t.noAttentionItems}
+              />
+            </HudFrame>
 
-          <HudFrame title={t.hudEventsTitle} status={sectionHealth.audit} statusLabel={translateStatus(sectionHealth.audit, t)}>
-            <EventTimeline
-              events={timelineEvents}
-              emptyTitle={t.statusEmpty}
-              filterPlaceholder={t.searchPlaceholder}
-              detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
-              statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
-            />
-          </HudFrame>
+            <HudFrame title={t.hudEventsTitle} status={sectionHealth.audit} statusLabel={translateStatus(sectionHealth.audit, t)}>
+              <EventTimeline
+                events={timelineEvents}
+                emptyTitle={t.statusEmpty}
+                filterPlaceholder={t.searchPlaceholder}
+                detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+                statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
+              />
+            </HudFrame>
+          </div>
         </section>
       </TechGridBackdrop>
     )
   }
 
-  // --- COMMAND DECK SKIN (Precision operational split) ---
+  // --- COMMAND DECK SKIN (Asymmetric high-density operational workbench) ---
   if (skin.shell === 'sidebar') {
     return (
       <section className="page-section command-deck-overview" aria-labelledby="overview-heading" data-testid="command-deck-overview">
@@ -795,50 +796,51 @@ export function OverviewView({
           <StatusBadge status={healthSemantic} label={translateStatus(healthRaw, t)} />
         </header>
 
-        <DetailGrid columns={3}>
-          <MetricCard
-            label={t.pairsLabel}
-            value={pairs !== null ? pairs.length : null}
-            status={sectionHealth.pairs}
-            statusLabel={translateStatus(sectionHealth.pairs, t)}
-            source={instance?.alias}
-            observedAt={observedAt}
-            missingLabel={t.unavailable}
-          />
-          <MetricCard
-            label={t.navEndpoints}
-            value={endpoints !== null ? endpoints.length : null}
-            status={sectionHealth.endpoints}
-            statusLabel={translateStatus(sectionHealth.endpoints, t)}
-            source={instance?.alias}
-            observedAt={observedAt}
-            missingLabel={t.unavailable}
-          />
-          <MetricCard
-            label={t.telemetryTitle}
-            value={total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : null}
-            status={isMeasuredLive ? 'healthy' : 'unknown'}
-            statusLabel={
-              liveUpBps !== null || liveDownBps !== null
-                ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
-                : t.telemetryQualityMissing
-            }
-            source={instance?.alias}
-            observedAt={telemetrySnapshot?.last_sample_at ?? observedAt}
-            missingLabel={t.telemetryQualityMissing}
-            detail={
-              <button type="button" className="btn ghost xs" onClick={() => onNavigate?.('telemetry')}>
-                {t.navTelemetry}
-              </button>
-            }
-          />
-        </DetailGrid>
+        <div className="deck-workbench-grid">
+          <div className="deck-main-col">
+            <DetailGrid columns={3}>
+              <MetricCard
+                label={t.pairsLabel}
+                value={pairs !== null ? pairs.length : null}
+                status={sectionHealth.pairs}
+                statusLabel={translateStatus(sectionHealth.pairs, t)}
+                source={instance?.alias}
+                observedAt={observedAt}
+                missingLabel={t.unavailable}
+              />
+              <MetricCard
+                label={t.navEndpoints}
+                value={endpoints !== null ? endpoints.length : null}
+                status={sectionHealth.endpoints}
+                statusLabel={translateStatus(sectionHealth.endpoints, t)}
+                source={instance?.alias}
+                observedAt={observedAt}
+                missingLabel={t.unavailable}
+              />
+              <MetricCard
+                label={t.telemetryTitle}
+                value={total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : null}
+                status={isMeasuredLive ? 'healthy' : 'unknown'}
+                statusLabel={
+                  liveUpBps !== null || liveDownBps !== null
+                    ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
+                    : t.telemetryQualityMissing
+                }
+                source={instance?.alias}
+                observedAt={telemetrySnapshot?.last_sample_at ?? observedAt}
+                missingLabel={t.telemetryQualityMissing}
+                detail={
+                  <button type="button" className="btn ghost xs" onClick={() => onNavigate?.('telemetry')}>
+                    {t.navTelemetry}
+                  </button>
+                }
+              />
+            </DetailGrid>
 
-        <div className="two-col-grid">
-          <article className="panel">
-            <div className="panel-toolbar">{planeToggle}</div>
             <GraphView
               title={graphPlane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
+              headerActions={planeToggle}
+              maxHeight={280}
               nodes={topoNodes}
               edges={topoEdges}
               motion={effectiveMotion}
@@ -847,36 +849,40 @@ export function OverviewView({
               graphToggleLabel={t.fedGraphCanvasToggle}
               onSelectNode={() => onNavigate?.(graphPlane === 'data' ? 'telemetry' : 'federation')}
             />
-          </article>
-          <article className="panel">
-            <h2>{t.attentionItems}</h2>
-            <AlertList
-              alerts={alerts}
-              acknowledgedIds={ackedAlerts}
-              onAcknowledge={id => setAckedAlerts(prev => new Set(prev).add(id))}
-              acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
-              acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
-              emptyTitle={t.noAttentionItems}
-            />
-          </article>
-        </div>
+          </div>
 
-        <EventTimeline
-          title={t.widgetRecentEvents}
-          events={timelineEvents}
-          emptyTitle={t.statusEmpty}
-          filterPlaceholder={t.searchPlaceholder}
-          detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
-          statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
-        />
+          <div className="deck-side-col">
+            <article className="panel">
+              <h2>{t.attentionItems}</h2>
+              <AlertList
+                alerts={alerts}
+                acknowledgedIds={ackedAlerts}
+                onAcknowledge={id => setAckedAlerts(prev => new Set(prev).add(id))}
+                acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
+                acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
+                emptyTitle={t.noAttentionItems}
+              />
+            </article>
+
+            <EventTimeline
+              title={t.widgetRecentEvents}
+              events={timelineEvents}
+              emptyTitle={t.statusEmpty}
+              filterPlaceholder={t.searchPlaceholder}
+              detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+              statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
+            />
+          </div>
+        </div>
       </section>
     )
   }
 
-  // --- MINIMAL SKIN (Compact linear stack) ---
+  // --- MINIMAL SKIN (Compact linear editorial view) ---
   if (skin.shell === 'minimal') {
     return (
       <section className="page-section minimal-overview" aria-labelledby="overview-heading" data-testid="minimal-overview">
+        {globalInventoryStrip}
         <header className="workspace-header">
           <h1 id="overview-heading">{t.overviewTitle}</h1>
           <StatusBadge status={healthSemantic} label={translateStatus(healthRaw, t)} />
@@ -901,23 +907,25 @@ export function OverviewView({
             ]}
           />
         </article>
-        <article className="panel">
-          <h2>{t.attentionItems}</h2>
-          <AlertList
-            alerts={alerts}
-            acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
-            acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
-            emptyTitle={t.noAttentionItems}
+        <div className="two-col-grid">
+          <article className="panel">
+            <h2>{t.attentionItems}</h2>
+            <AlertList
+              alerts={alerts}
+              acknowledgeLabel={locale === 'zh-CN' ? '已知晓（仅本机界面）' : 'Acknowledge (local UI)'}
+              acknowledgedLabel={locale === 'zh-CN' ? '已在界面标记已知晓' : 'Acknowledged locally'}
+              emptyTitle={t.noAttentionItems}
+            />
+          </article>
+          <EventTimeline
+            title={t.widgetRecentEvents}
+            events={timelineEvents}
+            emptyTitle={t.statusEmpty}
+            filterPlaceholder={t.searchPlaceholder}
+            detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+            statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
           />
-        </article>
-        <EventTimeline
-          title={t.widgetRecentEvents}
-          events={timelineEvents}
-          emptyTitle={t.statusEmpty}
-          filterPlaceholder={t.searchPlaceholder}
-          detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
-          statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
-        />
+        </div>
       </section>
     )
   }
@@ -925,6 +933,7 @@ export function OverviewView({
   // --- CLASSIC SKIN (Framework DashboardSurface collection grid) ---
   return (
     <section className="page-section classic-overview" aria-labelledby="overview-heading" data-testid="classic-overview">
+      {globalInventoryStrip}
       <header className="workspace-header">
         <div>
           <h1 id="overview-heading">{t.overviewTitle}</h1>
@@ -993,19 +1002,18 @@ export function OverviewView({
         />
       </div>
 
-      <article className="panel">
-        <div className="panel-toolbar">{planeToggle}</div>
-        <GraphView
-          title={graphPlane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
-          nodes={topoNodes}
-          edges={topoEdges}
-          motion={effectiveMotion}
-          notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
-          listToggleLabel={t.fedGraphListToggle}
-          graphToggleLabel={t.fedGraphCanvasToggle}
-          onSelectNode={() => onNavigate?.(graphPlane === 'data' ? 'telemetry' : 'federation')}
-        />
-      </article>
+      <GraphView
+        title={graphPlane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
+        headerActions={planeToggle}
+        maxHeight={280}
+        nodes={topoNodes}
+        edges={topoEdges}
+        motion={effectiveMotion}
+        notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
+        listToggleLabel={t.fedGraphListToggle}
+        graphToggleLabel={t.fedGraphCanvasToggle}
+        onSelectNode={() => onNavigate?.(graphPlane === 'data' ? 'telemetry' : 'federation')}
+      />
     </section>
   )
 }

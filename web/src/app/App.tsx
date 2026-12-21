@@ -704,6 +704,7 @@ export function App() {
                 key={activeInstance.instance_id}
                 instance={activeInstance}
                 deploymentMode={deploymentMode}
+                skin={activeSkin}
                 liveSnapshot={sseSnap.data?.telemetry ?? null}
                 liveEvents={sseSnap.data?.telemetry_events ?? null}
                 liveError={sseSnap.data?.telemetry_error ?? null}
@@ -716,7 +717,7 @@ export function App() {
 
             {activeTab === 'federation' && activeInstance && (
               <FederationView
-                key={activeInstance.alias}
+                key={activeInstance.instance_id}
                 instance={activeInstance}
                 telemetrySnapshot={sseSnap.data?.telemetry ?? null}
                 canWrite={session.can_write && !journalLocked}
@@ -729,7 +730,7 @@ export function App() {
 
             {activeTab === 'devices' && activeInstance?.product === 'hub' && (
               <DevicesSubscriptionsView
-                key={activeInstance.alias}
+                key={activeInstance.instance_id}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
@@ -740,7 +741,7 @@ export function App() {
 
             {activeTab === 'routing' && activeInstance?.product === 'hub' && (
               <RoutingView
-                key={activeInstance.alias}
+                key={activeInstance.instance_id}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
@@ -751,7 +752,7 @@ export function App() {
 
             {activeTab === 'endpoints' && activeInstance && (
               <EndpointsView
-                key={activeInstance.alias}
+                key={activeInstance.instance_id}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
@@ -762,7 +763,7 @@ export function App() {
 
             {activeTab === 'operations' && activeInstance && (
               <OperationsView
-                key={activeInstance.alias}
+                key={activeInstance.instance_id}
                 instance={activeInstance}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
