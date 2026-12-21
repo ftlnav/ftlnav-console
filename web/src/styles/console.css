@@ -153,6 +153,58 @@
     gap: 6px;
     flex-wrap: wrap;
   }
+  .shell-controls .btn,
+  .shell-controls select,
+  .shell-controls .compact-select select {
+    height: 34px;
+    min-height: 34px;
+    box-sizing: border-box;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .workspace-header .actions .btn {
+    height: 34px;
+    min-height: 34px;
+    box-sizing: border-box;
+  }
+  .dc-shell-status-strip,
+  .sse-status-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .dc-shell-status-strip .status-chip,
+  .dc-shell-status-strip .dc-status-badge,
+  .dc-shell-status-strip .btn {
+    height: 28px;
+    min-height: 28px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+  }
+  .dc-graph-header .btn,
+  .dc-graph-toolbar button,
+  .dc-graph-controls button {
+    height: 28px;
+    min-height: 28px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .dc-status-badge,
+  .dc-metric-card .dc-status-badge {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .dc-metric-card {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
   .compact-select {
     display: inline-flex;
     align-items: center;
@@ -286,7 +338,10 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 4px 9px;
+    height: 36px;
+    min-height: 36px;
+    box-sizing: border-box;
+    padding: 0 10px;
     border-radius: var(--dc-card-radius, 6px);
     border: 1px solid var(--dc-border);
     background: var(--dc-elevated);
@@ -294,6 +349,7 @@
     font-size: 0.79rem;
     text-align: left;
     cursor: pointer;
+    white-space: nowrap;
     transition: border-color 140ms ease, background 140ms ease;
   }
   .instance-tile:hover {
@@ -984,14 +1040,23 @@
   }
   .instance-tile-wrap {
     display: inline-flex;
-    flex-direction: column;
-    gap: 4px;
+    flex-direction: row;
+    gap: 0;
     align-items: stretch;
   }
+  .instance-tile-wrap:has(.instance-tile-flow-btn) .instance-tile {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
   .instance-tile-flow-btn {
+    height: 36px;
+    min-height: 36px;
+    box-sizing: border-box;
+    padding: 0 9px;
+    border-left: 0;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
     justify-content: center;
-    font-size: 0.72rem;
-    padding: 2px 6px;
   }
 
   /* Responsive Breakpoints */
