@@ -29,7 +29,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use clap::Parser;
 use serde::Deserialize;
@@ -1472,6 +1472,45 @@ struct TelemetryEventsQuery {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
+struct LiveFlowsQuery {
+    #[serde(default)]
+    since_seq: Option<u64>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    endpoint_id: Option<String>,
+    #[serde(default)]
+    authorization_id: Option<String>,
+    #[serde(default)]
+    network: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveFlowsLeaseBody {
+    action: String,
+    #[serde(default)]
+    ttl_secs: Option<u64>,
+    #[serde(default)]
+    clear: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LiveFlowsConfigBody {
+    mode: String,
+    #[serde(default)]
+    grace_secs: Option<u64>,
+    #[serde(default)]
+    clear_on_idle: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct SseStreamQuery {
     #[serde(default)]
     alias: Option<String>,
@@ -1598,6 +1637,257 @@ async fn telemetry_events(
         json!({"limit": limit}),
     )
     .await
+}
+
+fn require_outpost_instance<'a>(
+    state: &'a Shared,
+    alias: &str,
+    req_id: &str,
+) -> Result<&'a Instance, Response> {
+    let instance = get_instance(state, alias, req_id)?;
+    if instance.product != "outpost" {
+        return Err(json_err(
+            StatusCode::BAD_REQUEST,
+            req_id,
+            "unsupported_product",
+            "live proxy flows are only available on Outpost instances",
+        ));
+    }
+    Ok(instance)
+}
+
+async fn live_flows_list(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    Query(q): Query<LiveFlowsQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
+    }
+    let instance = match require_outpost_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    if let Some(proto) = q.protocol.as_deref()
+        && !matches!(proto, "hysteria2" | "vless_reality")
+    {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "protocol must be hysteria2 or vless_reality",
+        );
+    }
+    if let Some(net) = q.network.as_deref()
+        && !matches!(net, "tcp" | "udp")
+    {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "network must be tcp or udp",
+        );
+    }
+    let mut params = serde_json::Map::new();
+    if let Some(v) = q.since_seq {
+        params.insert("since_seq".into(), json!(v));
+    }
+    if let Some(v) = q.limit {
+        params.insert("limit".into(), json!(v.clamp(1, 500)));
+    }
+    if let Some(v) = q.protocol {
+        params.insert("protocol".into(), Value::String(v));
+    }
+    if let Some(v) = q.endpoint_id {
+        params.insert("endpoint_id".into(), Value::String(v));
+    }
+    if let Some(v) = q.authorization_id {
+        params.insert("authorization_id".into(), Value::String(v));
+    }
+    if let Some(v) = q.network {
+        params.insert("network".into(), Value::String(v));
+    }
+    if let Some(v) = q.query {
+        params.insert("query".into(), Value::String(v));
+    }
+    match call_v2(
+        instance,
+        &req_id,
+        "telemetry.live_flows",
+        Value::Object(params),
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "data": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+async fn live_flows_lease(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+    Json(body): Json<LiveFlowsLeaseBody>,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        return resp;
+    }
+    let instance = match require_outpost_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    let (method, params) = match body.action.as_str() {
+        "touch" => {
+            if let Some(ttl) = body.ttl_secs
+                && !(30..=1800).contains(&ttl)
+            {
+                return json_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &req_id,
+                    "validation_failed",
+                    "ttl_secs must be between 30 and 1800",
+                );
+            }
+            let mut map = serde_json::Map::new();
+            if let Some(ttl) = body.ttl_secs {
+                map.insert("ttl_secs".into(), json!(ttl));
+            }
+            ("telemetry.live_flows.touch_lease", Value::Object(map))
+        }
+        "stop" => {
+            let mut map = serde_json::Map::new();
+            if let Some(clear) = body.clear {
+                map.insert("clear".into(), json!(clear));
+            }
+            ("telemetry.live_flows.stop_lease", Value::Object(map))
+        }
+        _ => {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &req_id,
+                "validation_failed",
+                "action must be 'touch' or 'stop'",
+            );
+        }
+    };
+    match call_v2(instance, &req_id, method, params, Duration::from_secs(10)).await {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "data": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+async fn live_flows_clear(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        return resp;
+    }
+    let instance = match require_outpost_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    match call_v2(
+        instance,
+        &req_id,
+        "telemetry.live_flows.clear",
+        json!({}),
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "data": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
+}
+
+async fn live_flows_configure(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+    Json(body): Json<LiveFlowsConfigBody>,
+) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::PUT, true, true, &req_id).await {
+        return resp;
+    }
+    let instance = match require_outpost_instance(&state, &alias, &req_id) {
+        Ok(i) => i,
+        Err(resp) => return resp,
+    };
+    if !matches!(body.mode.as_str(), "off" | "on_demand" | "always_on") {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "mode must be one of off, on_demand, always_on",
+        );
+    }
+    if let Some(grace) = body.grace_secs
+        && !(60..=1800).contains(&grace)
+    {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            "grace_secs must be between 60 and 1800",
+        );
+    }
+    let mut map = serde_json::Map::new();
+    map.insert("mode".into(), Value::String(body.mode));
+    if let Some(grace) = body.grace_secs {
+        map.insert("grace_secs".into(), json!(grace));
+    }
+    if let Some(clear) = body.clear_on_idle {
+        map.insert("clear_on_idle".into(), json!(clear));
+    }
+    match call_v2(
+        instance,
+        &req_id,
+        "telemetry.live_flows.configure",
+        Value::Object(map),
+        Duration::from_secs(10),
+    )
+    .await
+    {
+        Ok(ok) => json_ok(
+            &req_id,
+            json!({
+                "revision": ok.revision,
+                "observed_at": ok.observed_at,
+                "data": ok.result,
+            }),
+        ),
+        Err(err) => map_v2_error(&req_id, err),
+    }
 }
 
 async fn sse_stream_handler(
@@ -1789,6 +2079,19 @@ fn build_router(shared: Shared) -> Router {
         .route(
             "/api/v1/instances/{alias}/telemetry/events",
             get(telemetry_events),
+        )
+        .route("/api/v1/instances/{alias}/live-flows", get(live_flows_list))
+        .route(
+            "/api/v1/instances/{alias}/live-flows/lease",
+            post(live_flows_lease),
+        )
+        .route(
+            "/api/v1/instances/{alias}/live-flows/clear",
+            post(live_flows_clear),
+        )
+        .route(
+            "/api/v1/instances/{alias}/live-flows/config",
+            put(live_flows_configure),
         )
         .route("/api/v1/events/stream", get(sse_stream_handler))
         .route("/api/v1/instances/{alias}/audit", get(instance_audit))
@@ -2116,6 +2419,85 @@ mod tests {
         assert!(!bad_json_err.not_sent);
 
         server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn live_flows_bff_rejects_hub_instances_and_enforces_csrf() {
+        let dir = std::env::temp_dir().join(format!(
+            "ftlnav-console-liveflows-test-{}",
+            random_hex(8).unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hub_inst = parse_declared(&format!(
+            "hub-a,hub,00000000-0000-4000-8000-0000000000a1,{}",
+            dir.join("hub-a").display()
+        ))
+        .unwrap();
+        let outpost_inst = parse_declared(&format!(
+            "out-a,outpost,00000000-0000-4000-8000-0000000000b1,{}",
+            dir.join("out-a").display()
+        ))
+        .unwrap();
+        let mut instances = BTreeMap::new();
+        instances.insert(hub_inst.alias.clone(), hub_inst);
+        instances.insert(outpost_inst.alias.clone(), outpost_inst);
+        let shared = Shared {
+            authority: "127.0.0.1:38084".into(),
+            read_only_global: false,
+            instances,
+            sessions: Arc::new(Mutex::new(BTreeMap::new())),
+            login: Arc::new(Mutex::new(LoginState::new("code123".into(), None))),
+            local_plans: Arc::new(Mutex::new(BTreeMap::new())),
+            preferences: Arc::new(Mutex::new(PreferenceStore::open(&dir))),
+            audit: Arc::new(Mutex::new(AuditLog::open(&dir))),
+            sse: Arc::new(SseManager::new()),
+        };
+        let session_id = random_hex(32).unwrap();
+        let csrf = random_hex(32).unwrap();
+        shared.sessions.lock().await.insert(
+            session_id.clone(),
+            SessionRecord {
+                session_id: session_id.clone(),
+                actor_id: "test-owner".into(),
+                role: Role::Admin,
+                csrf_token: csrf.clone(),
+                expires_at: Instant::now() + SESSION_LIFE,
+            },
+        );
+        // 1. Hub alias rejected with 400 unsupported_product
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:38084"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://127.0.0.1:38084"),
+        );
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("ftlnav_session={session_id}")).unwrap(),
+        );
+        let resp = live_flows_list(
+            State(shared.clone()),
+            RoutePath("hub-a".into()),
+            Query(LiveFlowsQuery::default()),
+            headers.clone(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Write endpoint without CSRF rejected with 403
+        let resp_csrf = live_flows_configure(
+            State(shared.clone()),
+            RoutePath("out-a".into()),
+            headers,
+            Json(LiveFlowsConfigBody {
+                mode: "always_on".into(),
+                grace_secs: Some(300),
+                clear_on_idle: Some(true),
+            }),
+        )
+        .await;
+        assert_eq!(resp_csrf.status(), StatusCode::FORBIDDEN);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

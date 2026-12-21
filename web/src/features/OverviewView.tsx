@@ -19,7 +19,7 @@ import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framewo
 import { DetailGrid, KeyValueList, MetricCard } from '@dashboard-collections/framework/table'
 import type { AppearancePreset } from '@dashboard-collections/framework/theme'
 import type { Locale } from '@dashboard-collections/framework/i18n'
-import { RotateCcw, Sliders } from 'lucide-react'
+import { Radio, RotateCcw, Sliders } from 'lucide-react'
 import type { InstanceSummary, SkinManifest, TelemetrySnapshot } from '../api/client.ts'
 import { translateStatus, translateWidgetId, type ConsoleMessages } from '../i18n/messages.ts'
 import { instanceSemanticStatus, stateBadgeLabel, type NavTab } from '../components/ShellLayout.tsx'
@@ -58,6 +58,7 @@ interface Props {
   hiddenWidgets: string[]
   t: ConsoleMessages
   onNavigate?: (tab: NavTab) => void
+  onInspectOutpostFlows?: (outpostAlias: string) => void
   onUpdateWidgets: (order: string[], hidden: string[]) => void
 }
 
@@ -134,6 +135,7 @@ export function OverviewView({
   hiddenWidgets,
   t,
   onNavigate,
+  onInspectOutpostFlows,
   onUpdateWidgets,
 }: Props) {
   const [editingGrid, setEditingGrid] = useState(false)
@@ -644,19 +646,31 @@ export function OverviewView({
           {allInstances.map(inst => {
             const isActive = inst.instance_id === instance?.instance_id
             return (
-              <button
-                key={inst.instance_id}
-                type="button"
-                className={`instance-tile ${isActive ? 'active' : ''}`}
-                data-testid={`global-tile-${inst.alias}`}
-                onClick={() => onSelectInstance?.(inst.alias)}
-              >
-                <strong>{inst.alias}</strong>
-                <StatusBadge status={instanceSemanticStatus(inst.state)} label={stateBadgeLabel(inst.state, t)} />
-                <span className="instance-tile-meta">
-                  {inst.product.toUpperCase()} · {inst.instance_id.slice(0, 6)}
-                </span>
-              </button>
+              <div key={inst.instance_id} className="instance-tile-wrap">
+                <button
+                  type="button"
+                  className={`instance-tile ${isActive ? 'active' : ''}`}
+                  data-testid={`global-tile-${inst.alias}`}
+                  onClick={() => onSelectInstance?.(inst.alias)}
+                >
+                  <strong>{inst.alias}</strong>
+                  <StatusBadge status={instanceSemanticStatus(inst.state)} label={stateBadgeLabel(inst.state, t)} />
+                  <span className="instance-tile-meta">
+                    {inst.product.toUpperCase()} · {inst.instance_id.slice(0, 6)}
+                  </span>
+                </button>
+                {inst.product === 'outpost' && inst.state === 'online' && onInspectOutpostFlows && (
+                  <button
+                    type="button"
+                    className="btn xs ghost instance-tile-flow-btn"
+                    data-testid={`overview-inspect-flows-${inst.alias}`}
+                    title={t.liveFlowsInspectDrawerBtn}
+                    onClick={() => onInspectOutpostFlows(inst.alias)}
+                  >
+                    <Radio size={12} aria-hidden="true" /> {t.liveFlowsInspectDrawerBtn}
+                  </button>
+                )}
+              </div>
             )
           })}
         </div>

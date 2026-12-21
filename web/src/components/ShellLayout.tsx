@@ -7,6 +7,7 @@ import {
   Network,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   Server,
   Settings,
@@ -26,6 +27,7 @@ import { BUILTIN_SKINS } from '../skins/registry.ts'
 export type NavTab =
   | 'overview'
   | 'telemetry'
+  | 'live-flows'
   | 'federation'
   | 'devices'
   | 'routing'
@@ -79,6 +81,8 @@ function tabIcon(id: NavTab) {
       return <Activity size={16} aria-hidden="true" />
     case 'telemetry':
       return <BarChart3 size={16} aria-hidden="true" />
+    case 'live-flows':
+      return <Radio size={16} aria-hidden="true" />
     case 'federation':
       return <Network size={16} aria-hidden="true" />
     case 'devices':

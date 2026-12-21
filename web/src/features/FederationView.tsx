@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Link, Plus, ShieldOff, XCircle } from 'lucide-react'
+import { Check, Link, Plus, Radio, ShieldOff, XCircle } from 'lucide-react'
 import { formatUnitValue } from '@dashboard-collections/framework/charts'
 import { GraphView, type GraphEdge, type GraphNode } from '@dashboard-collections/framework/graph'
 import { Modal, StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
@@ -9,22 +9,26 @@ import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
+  allInstances?: InstanceSummary[]
   telemetrySnapshot?: TelemetrySnapshot | null
   canWrite: boolean
   effectiveMotion?: 'off' | 'standard'
   refreshTick: number
   t: ConsoleMessages
   onPlan: (req: PendingOperationRequest) => void
+  onInspectOutpostFlows?: (outpostAlias: string) => void
 }
 
 export function FederationView({
   instance,
+  allInstances = [],
   telemetrySnapshot,
   canWrite,
   effectiveMotion = 'standard',
   refreshTick,
   t,
   onPlan,
+  onInspectOutpostFlows,
 }: Props) {
   const [plane, setPlane] = useState<'control' | 'data'>('control')
   const [pairs, setPairs] = useState<Record<string, unknown>[]>([])
@@ -387,6 +391,25 @@ export function FederationView({
                             {t.upsertGrant}
                           </button>
                         )}
+                        {(() => {
+                          if (!onInspectOutpostFlows) return null
+                          const targetOutpost = !isHub
+                            ? instance
+                            : allInstances.find(
+                                inst => inst.product === 'outpost' && inst.instance_id === String(p.outpost_id ?? ''),
+                              )
+                          if (!targetOutpost || targetOutpost.state !== 'online') return null
+                          return (
+                            <button
+                              type="button"
+                              className="btn small"
+                              data-testid={`fed-inspect-flows-${targetOutpost.alias}`}
+                              onClick={() => onInspectOutpostFlows(targetOutpost.alias)}
+                            >
+                              <Radio size={13} aria-hidden="true" /> {t.liveFlowsInspectDrawerBtn}
+                            </button>
+                          )
+                        })()}
                         {writable && status !== 'revoked' && (
                           <button
                             type="button"
