@@ -34,7 +34,7 @@ import { OverviewView, type OverviewSectionHealth } from '../features/OverviewVi
 import { RoutingView } from '../features/RoutingView.tsx'
 import { SettingsView } from '../features/SettingsView.tsx'
 import { TelemetryView } from '../features/TelemetryView.tsx'
-import { consoleMessages } from '../i18n/messages.ts'
+import { consoleExtMessages, consoleMessages, type ConsoleMessages } from '../i18n/messages.ts'
 import {
   applyDocumentLocale,
   earlyPresentation,
@@ -145,7 +145,9 @@ export function App() {
 
   const resolvedLocale = usePreferredLocale(session ? preferences.locale : early.locale)
   const uiLocale: 'zh-CN' | 'en' = resolvedLocale === 'zh-CN' ? 'zh-CN' : 'en'
-  const { messages: t } = useLocaleMessages(consoleMessages, uiLocale)
+  const { messages: tCore } = useLocaleMessages(consoleMessages, uiLocale)
+  const { messages: tExt } = useLocaleMessages(consoleExtMessages, uiLocale)
+  const t: ConsoleMessages = useMemo(() => ({ ...tCore, ...tExt }), [tCore, tExt])
   const motionPref = preferences.motion ?? (preferences.reduced_motion ? 'off' : 'system')
   const motionState = useReducedMotion(motionPref)
 
