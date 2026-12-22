@@ -33,6 +33,22 @@ export interface SessionInfo {
   console_version: string
 }
 
+export interface GeoLocationPref {
+  label: string
+  lat: number
+  lon: number
+  country_code?: string | null
+}
+
+export interface LiveFlowTargetGeo {
+  country_code: string
+  country_name: string
+  city?: string | null
+  lat: number
+  lon: number
+  source: string
+}
+
 export interface InstanceSummary {
   alias: string
   product: 'hub' | 'outpost'
@@ -58,6 +74,7 @@ export interface InstanceSummary {
     permissions: string[]
     live_flows?: LiveFlowCapabilities | null
     client_routing?: ClientRoutingCapabilities | null
+    geo_location?: GeoLocationPref | null
   }
 }
 
@@ -75,6 +92,7 @@ export interface LiveFlowCapabilities {
   in_memory_only: boolean
   persisted_to_disk: boolean
   direct_traffic_observable: boolean
+  geoip_mmdb_loaded?: boolean
 }
 
 export interface LiveFlowEvent {
@@ -88,6 +106,7 @@ export interface LiveFlowEvent {
   network: 'tcp' | 'udp' | string
   status: 'accepted' | 'closed' | 'error' | 'rejected' | string
   detail?: string | null
+  target_geo?: LiveFlowTargetGeo | null
 }
 
 export interface LiveFlowAuthOnline {
@@ -170,6 +189,8 @@ export interface ConsolePreferences {
   hidden_widgets: string[]
   custom_skins: SkinManifest[]
   appearance_presets: Record<string, unknown>[]
+  client_geo?: GeoLocationPref | null
+  instance_geo_overrides?: Record<string, GeoLocationPref>
 }
 
 export interface PlanImpact {

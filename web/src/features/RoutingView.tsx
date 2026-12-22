@@ -10,16 +10,25 @@ import {
 import {
   api,
   ApiError,
+  type ConsolePreferences,
   type ExplainGroupSelection,
   type GroupNamingPreset,
   type InstanceSummary,
   type RoutingMode,
+  type TelemetrySnapshot,
 } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
+import { GeoMapSection } from './GeoMapSection.tsx'
 
 interface Props {
   instance: InstanceSummary
+  allInstances?: InstanceSummary[]
+  telemetrySnapshot?: TelemetrySnapshot | null
+  preferences?: ConsolePreferences
+  effectiveMotion?: 'off' | 'standard'
+  locale?: 'zh-CN' | 'en'
+  onSavePreferences?: (next: ConsolePreferences) => Promise<void>
   canWrite: boolean
   refreshTick: number
   t: ConsoleMessages
@@ -77,7 +86,19 @@ function coerceStepStatus(raw: unknown): DecisionStepStatus {
   }
 }
 
-export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Props) {
+export function RoutingView({
+  instance,
+  allInstances = [],
+  telemetrySnapshot,
+  preferences,
+  effectiveMotion = 'standard',
+  locale = 'zh-CN',
+  onSavePreferences,
+  canWrite,
+  refreshTick,
+  t,
+  onPlan,
+}: Props) {
   const [routing, setRouting] = useState<Record<string, unknown> | null>(null)
   const [catalog, setCatalog] = useState<Record<string, unknown> | null>(null)
   const [revision, setRevision] = useState('')
@@ -413,11 +434,15 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
             }}
             data-testid="explain-policy-select"
           >
-            {policies.map(p => (
-              <option key={String(p.id)} value={String(p.id)}>
-                {String(p.id)}
-              </option>
-            ))}
+            {policies.length === 0 ? (
+              <option value={explainPolicy}>{explainPolicy}</option>
+            ) : (
+              policies.map(p => (
+                <option key={String(p.id)} value={String(p.id)}>
+                  {String(p.id)}
+                </option>
+              ))
+            )}
           </select>
           <button type="submit" className="btn primary" data-testid="explain-run-btn">
             <ShieldCheck size={14} /> {t.explainRun}
@@ -573,6 +598,21 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
           </div>
         )}
       </article>
+
+      {preferences && (
+        <GeoMapSection
+          instance={instance}
+          allInstances={allInstances.length > 0 ? allInstances : [instance]}
+          telemetrySnapshot={telemetrySnapshot}
+          preferences={preferences}
+          effectiveMotion={effectiveMotion}
+          locale={locale}
+          canSavePrefs={Boolean(onSavePreferences)}
+          onSavePreferences={onSavePreferences}
+          title={locale === 'zh-CN' ? '全球路由出口与流量跳转图' : 'Global Routing Egress & Traffic Hop Map'}
+          height={290}
+        />
+      )}
 
       <div className="two-col-grid">
         <article className="panel">

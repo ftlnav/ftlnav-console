@@ -4,7 +4,7 @@ use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
     io::Write,
     os::unix::fs::OpenOptionsExt,
@@ -276,6 +276,38 @@ fn default_motion() -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct GeoLocationPref {
+    pub label: String,
+    pub lat: f64,
+    pub lon: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country_code: Option<String>,
+}
+
+fn validate_geo_pref(geo: &GeoLocationPref) -> Result<()> {
+    ensure!(
+        (1..=64).contains(&geo.label.trim().len()) && !contains_injection(&geo.label),
+        "invalid geo label"
+    );
+    ensure!(
+        geo.lat.is_finite() && (-90.0..=90.0).contains(&geo.lat),
+        "invalid geo latitude"
+    );
+    ensure!(
+        geo.lon.is_finite() && (-180.0..=180.0).contains(&geo.lon),
+        "invalid geo longitude"
+    );
+    if let Some(cc) = &geo.country_code {
+        ensure!(
+            (2..=3).contains(&cc.len()) && cc.bytes().all(|b| b.is_ascii_alphabetic()),
+            "invalid geo country_code"
+        );
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Preferences {
     pub schema_version: u16,
     pub locale: String,
@@ -300,6 +332,10 @@ pub struct Preferences {
     pub custom_skins: Vec<SkinManifest>,
     #[serde(default)]
     pub appearance_presets: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_geo: Option<GeoLocationPref>,
+    #[serde(default)]
+    pub instance_geo_overrides: BTreeMap<String, GeoLocationPref>,
 }
 
 impl Default for Preferences {
@@ -323,6 +359,8 @@ impl Default for Preferences {
             hidden_widgets: Vec::new(),
             custom_skins: Vec::new(),
             appearance_presets: Vec::new(),
+            client_geo: None,
+            instance_geo_overrides: BTreeMap::new(),
         }
     }
 }
@@ -411,6 +449,23 @@ pub fn validate_preferences(raw: &Value) -> Result<Preferences> {
             serialized.len() <= 4096 && !contains_injection(&serialized),
             "invalid appearance preset"
         );
+    }
+    if let Some(geo) = &prefs.client_geo {
+        validate_geo_pref(geo)?;
+    }
+    ensure!(
+        prefs.instance_geo_overrides.len() <= 32,
+        "too many instance_geo_overrides"
+    );
+    for (alias, geo) in &prefs.instance_geo_overrides {
+        ensure!(
+            (1..=40).contains(&alias.len())
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            "invalid instance_geo_overrides alias"
+        );
+        validate_geo_pref(geo)?;
     }
     if prefs.widget_order.is_empty() {
         prefs.widget_order = ALLOWED_WIDGETS.iter().map(|s| (*s).into()).collect();

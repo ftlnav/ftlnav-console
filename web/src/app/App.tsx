@@ -807,6 +807,11 @@ export function App() {
                 key={activeInstance.instance_id}
                 instance={activeInstance}
                 allInstances={instances}
+                telemetrySnapshot={sseSnap.data?.telemetry ?? null}
+                preferences={preferences}
+                effectiveMotion={motionState.effective}
+                locale={uiLocale}
+                onSavePreferences={session.can_write ? savePreferences : undefined}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
                 t={t}
@@ -818,8 +823,12 @@ export function App() {
               <TelemetryView
                 key={activeInstance.instance_id}
                 instance={activeInstance}
+                allInstances={instances}
                 deploymentMode={deploymentMode}
                 skin={activeSkin}
+                preferences={preferences}
+                effectiveMotion={motionState.effective}
+                onSavePreferences={session.can_write ? savePreferences : undefined}
                 liveSnapshot={sseSnap.data?.telemetry ?? null}
                 liveEvents={sseSnap.data?.telemetry_events ?? null}
                 liveError={sseSnap.data?.telemetry_error ?? null}
@@ -860,6 +869,12 @@ export function App() {
               <RoutingView
                 key={activeInstance.instance_id}
                 instance={activeInstance}
+                allInstances={instances}
+                telemetrySnapshot={sseSnap.data?.telemetry ?? null}
+                preferences={preferences}
+                effectiveMotion={motionState.effective}
+                locale={uiLocale}
+                onSavePreferences={session.can_write ? savePreferences : undefined}
                 canWrite={session.can_write && !journalLocked}
                 refreshTick={refreshTick}
                 t={t}
