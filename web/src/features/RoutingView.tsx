@@ -16,7 +16,7 @@ import {
   type RoutingMode,
 } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
-import type { ConsoleMessages } from '../i18n/messages.ts'
+import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
@@ -99,6 +99,7 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
   const [stageDir, setStageDir] = useState('')
   const [stageManifest, setStageManifest] = useState('')
   const [activateId, setActivateId] = useState('')
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   const writable = canWrite && instance.write_supported
@@ -112,8 +113,12 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
   }, [instance.instance_id])
 
   useEffect(() => {
-    if (instance.state !== 'online') return
+    if (instance.state !== 'online') {
+      setLoading(false)
+      return
+    }
     let cancelled = false
+    setLoading(true)
     setError('')
     void Promise.all([api.getRouting(instance.alias), api.getRulesCatalog(instance.alias)])
       .then(([r, c]) => {
@@ -140,6 +145,9 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
       })
       .catch(err => {
         if (!cancelled) setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true
@@ -570,9 +578,9 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
         <article className="panel">
           <h2>{t.namingPresetDefaultCard}</h2>
           <p>
-            {t.currentPolicyLabel}: <code>{String(routing?.default_policy ?? '—')}</code> ·{' '}
-            {t.routingModeLabel}: <code>{String(routing?.default_routing_mode ?? 'client_managed')}</code> ·{' '}
-            {t.namingPresetLabel}: <code>{String(routing?.default_group_naming_preset ?? 'minimal_en')}</code>
+            {t.currentPolicyLabel}: <code>{String(routing?.default_policy ?? (loading ? t.loading : '—'))}</code> ·{' '}
+            {t.routingModeLabel}: <strong>{translateStatus(String(routing?.default_routing_mode ?? 'client_managed'), t)}</strong> ·{' '}
+            {t.namingPresetLabel}: <strong>{translateStatus(String(routing?.default_group_naming_preset ?? 'minimal_en'), t)}</strong>
           </p>
           {writable && (
             <form
@@ -645,12 +653,16 @@ export function RoutingView({ instance, canWrite, refreshTick, t, onPlan }: Prop
               </div>
             </form>
           )}
-          <h3>{t.canonicalOrderTitle}</h3>
-          <ol className="plain-ordered">
-            {order.map((step, i) => (
-              <li key={i}>{step}</li>
-            ))}
-          </ol>
+          {order.length > 0 && (
+            <>
+              <h3>{t.canonicalOrderTitle}</h3>
+              <ol className="plain-ordered">
+                {order.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            </>
+          )}
         </article>
 
         <article className="panel">

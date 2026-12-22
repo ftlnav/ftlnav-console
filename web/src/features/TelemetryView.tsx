@@ -404,6 +404,7 @@ export function TelemetryView({
               {t.unitBitsPerSec}
             </button>
           </div>
+          <span className="btn-group-divider" aria-hidden="true" />
           <div className="btn-group" role="group" aria-label="Time range">
             {(['1h', '24h', '30d', '365d'] as const).map(rk => (
               <button
@@ -681,7 +682,6 @@ export function TelemetryView({
 
           <article className="panel">
             <h2>{t.telemetryByDevice}</h2>
-            <p className="muted-text">{t.attributionScopeLogical}</p>
             <DataTable<TelemetryBreakdownRow>
               density="compact"
               rows={snapshot?.by_device ?? []}
@@ -715,7 +715,7 @@ export function TelemetryView({
       {/* Diagnostics + Telemetry Events */}
       <div className="split-grid">
         <DiagnosticsPanel
-          title={t.telemetryStorageTitle}
+          title={locale === 'zh-CN' ? '遥测采集诊断' : 'Telemetry Diagnostics'}
           checks={diagChecks}
           rawPayload={storage}
           rawLabel={t.rawDiagnosticsLabel}

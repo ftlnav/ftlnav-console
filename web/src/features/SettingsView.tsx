@@ -27,6 +27,7 @@ interface Props {
   previewSkin: SkinManifest | null
   session: SessionInfo
   instances: InstanceSummary[]
+  activeInstance?: InstanceSummary
   t: ConsoleMessages
   onSavePreferences: (next: ConsolePreferences) => Promise<void>
   onPreviewTheme: (selection?: StudioSelection) => void
@@ -55,6 +56,7 @@ export function SettingsView({
   previewSkin,
   session,
   instances,
+  activeInstance,
   t,
   onSavePreferences,
   onPreviewTheme,
@@ -155,9 +157,7 @@ export function SettingsView({
       <header className="workspace-header">
         <div>
           <h1 id="settings-heading">{t.settingsTitle}</h1>
-          <p className="subheading">
-            @dashboard-collections/framework 0.5.0-rc.3 (MIT) · {activeSkin.schema}
-          </p>
+          <p className="subheading">@dashboard-collections/framework 0.5.0-rc.5 (MIT)</p>
         </div>
         <div className="actions">
           <button
@@ -266,14 +266,19 @@ export function SettingsView({
                     </button>
                     <button
                       type="button"
-                      className="btn small primary"
+                      className={`btn small ${preferences.skin === skin.id && !previewSkin ? 'ghost' : 'primary'}`}
+                      disabled={preferences.skin === skin.id && !previewSkin}
                       data-testid={`apply-skin-${skin.id}`}
                       onClick={() => {
                         onPreviewSkin(null)
                         void save({ ...preferences, skin: skin.id })
                       }}
                     >
-                      {t.applySkin}
+                      {preferences.skin === skin.id && !previewSkin
+                        ? locale === 'zh-CN'
+                          ? '当前已应用'
+                          : 'Active'
+                        : t.applySkin}
                     </button>
                   </div>
                 </article>
@@ -390,7 +395,8 @@ export function SettingsView({
           <fieldset>
             <legend>{t.overviewWidgetsLegend}</legend>
             <div className="checkbox-chips">
-              {ALL_WIDGETS.map(id => {
+              {ALL_WIDGETS.map(rawId => {
+                const id = activeInstance?.product === 'outpost' && rawId === 'routing-policy' ? 'live-flows-summary' : rawId
                 const visible = !preferences.hidden_widgets.includes(id)
                 return (
                   <label key={id} className="chip-check">

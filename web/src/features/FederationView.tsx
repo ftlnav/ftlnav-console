@@ -37,6 +37,7 @@ export function FederationView({
   const [localEndpoints, setLocalEndpoints] = useState<Record<string, unknown>[]>([])
   const [selectedPairKey, setSelectedPairKey] = useState<string | null>(null)
   const [revision, setRevision] = useState('')
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   // Outpost Join form
@@ -69,9 +70,13 @@ export function FederationView({
       setLocalEndpoints([])
       setSelectedPairKey(null)
     }
-    if (instance.state !== 'online') return
+    if (instance.state !== 'online') {
+      setLoading(false)
+      return
+    }
     const controller = new AbortController()
     let cancelled = false
+    setLoading(true)
     setError('')
     void Promise.all([
       api.getFederationPairs(instance.alias, controller.signal),
@@ -90,6 +95,9 @@ export function FederationView({
         if (!cancelled && !controller.signal.aborted) {
           setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
         }
+      })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) setLoading(false)
       })
     return () => {
       cancelled = true
@@ -130,7 +138,7 @@ export function FederationView({
         for (const p of pairs) {
           const id = String(p.local_id ?? p.pair_id ?? '')
           const peerId = String(p.hub_id ?? '')
-          nodes.push({ id: `pair-${id}`, label: `Hub ${peerId.slice(0, 10)}`, kind: 'HUB', status: String(p.status) === 'active' ? 'healthy' : 'warning', subtitle: t.graphPlaneControl, badge: t.authorityRemote })
+          nodes.push({ id: `pair-${id}`, label: `Hub ${peerId.slice(0, 8)}`, kind: 'HUB', status: String(p.status) === 'active' ? 'healthy' : 'warning', subtitle: t.graphPlaneControl, badge: t.authorityRemote })
           edges.push({ id: `c-${id}`, from: `pair-${id}`, to: `local-${instance.alias}`, directed: true, kind: 'control', status: 'info', label: t.graphPlaneControl, flow: 0 })
         }
       } else {
@@ -160,7 +168,7 @@ export function FederationView({
             : '—'
           const opFlow = active && opHasRate ? Math.max(1, Math.round(opRateTotal)) : 0
           const opQuality = opMetrics ? (opHasRate ? 'measured' : 'stale') : 'missing'
-          nodes.push({ id: `pair-${id}`, label: `Outpost ${peerId.slice(0, 10)}`, kind: 'OUTPOST', subtitle: t.graphPlaneData, status: active ? 'healthy' : 'warning', badge: t.authorityRemote })
+          nodes.push({ id: `pair-${id}`, label: `Outpost ${peerId.slice(0, 8)}`, kind: 'OUTPOST', subtitle: t.graphPlaneData, status: active ? 'healthy' : 'warning', badge: t.authorityRemote })
           edges.push(
             { id: `d-in-${id}`, from: 'fed-client', to: `pair-${id}`, directed: true, kind: 'data', status: opHasRate && active ? 'healthy' : 'unknown', label: opRateLbl, flow: opFlow, quality: opQuality },
             { id: `d-out-${id}`, from: `pair-${id}`, to: 'fed-egress', directed: true, kind: 'data', status: opHasRate && active ? 'healthy' : 'unknown', label: op24hLbl, flow: opFlow, quality: opQuality },
@@ -191,7 +199,7 @@ export function FederationView({
       const epCount = grant && Array.isArray(grant.allowed_endpoint_ids) ? grant.allowed_endpoint_ids.length : 0
       nodes.push({
         id: `pair-${id}`,
-        label: `${isHub ? 'Outpost' : 'Hub'} ${peerId.slice(0, 10)}`,
+        label: `${isHub ? 'Outpost' : 'Hub'} ${peerId.slice(0, 8)}`,
         kind: isHub ? 'OUTPOST' : 'HUB',
         status: semantic,
         statusLabel: translateStatus(status, t),
@@ -315,7 +323,7 @@ export function FederationView({
               {pairs.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="muted-text">
-                    —
+                    {loading ? t.loading : '—'}
                   </td>
                 </tr>
               ) : (
@@ -392,42 +400,53 @@ export function FederationView({
                           </button>
                         )}
                         {(() => {
-                          if (!onInspectOutpostFlows) return null
-                          const targetOutpost = !isHub
-                            ? instance
-                            : allInstances.find(
-                                inst => inst.product === 'outpost' && inst.instance_id === String(p.outpost_id ?? ''),
-                              )
-                          if (!targetOutpost || targetOutpost.state !== 'online') return null
+                          const targetOutpost = onInspectOutpostFlows
+                            ? !isHub
+                              ? instance
+                              : allInstances.find(
+                                  inst => inst.product === 'outpost' && inst.instance_id === String(p.outpost_id ?? ''),
+                                )
+                            : undefined
+                          const canInspect = Boolean(targetOutpost && targetOutpost.state === 'online')
+                          const hasAnyAction =
+                            canInspect ||
+                            (writable && isHub && status === 'pending') ||
+                            (writable && !isHub && !p.local_revoke) ||
+                            (writable && status !== 'revoked')
                           return (
-                            <button
-                              type="button"
-                              className="btn small"
-                              data-testid={`fed-inspect-flows-${targetOutpost.alias}`}
-                              onClick={() => onInspectOutpostFlows(targetOutpost.alias)}
-                            >
-                              <Radio size={13} aria-hidden="true" /> {t.liveFlowsInspectDrawerBtn}
-                            </button>
+                            <>
+                              {canInspect && targetOutpost && onInspectOutpostFlows && (
+                                <button
+                                  type="button"
+                                  className="btn small"
+                                  data-testid={`fed-inspect-flows-${targetOutpost.alias}`}
+                                  onClick={() => onInspectOutpostFlows(targetOutpost.alias)}
+                                >
+                                  <Radio size={13} aria-hidden="true" /> {t.liveFlowsInspectDrawerBtn}
+                                </button>
+                              )}
+                              {writable && status !== 'revoked' && (
+                                <button
+                                  type="button"
+                                  className="btn small danger"
+                                  onClick={() =>
+                                    onPlan({
+                                      alias: instance.alias,
+                                      action: 'federation.revoke_pair',
+                                      resourceId: id,
+                                      ifRevision: revision || undefined,
+                                      payload: isHub ? { immediate: false } : {},
+                                      title: `${t.revokePair} ${id.slice(0, 8)}`,
+                                    })
+                                  }
+                                >
+                                  <ShieldOff size={13} /> {t.revokePair}
+                                </button>
+                              )}
+                              {!hasAnyAction && <span className="muted-text">—</span>}
+                            </>
                           )
                         })()}
-                        {writable && status !== 'revoked' && (
-                          <button
-                            type="button"
-                            className="btn small danger"
-                            onClick={() =>
-                              onPlan({
-                                alias: instance.alias,
-                                action: 'federation.revoke_pair',
-                                resourceId: id,
-                                ifRevision: revision || undefined,
-                                payload: isHub ? { immediate: false } : {},
-                                title: `${t.revokePair} ${id.slice(0, 8)}`,
-                              })
-                            }
-                          >
-                            <ShieldOff size={13} /> {t.revokePair}
-                          </button>
-                        )}
                       </td>
                     </tr>
                   )

@@ -212,8 +212,83 @@ export function ShellLayout({
     </div>
   )
 
+  const statusBadges = (
+    <div className="topbar-status-cluster" data-testid="topbar-status-cluster">
+      <span className="status-chip topbar-deploy-chip">{deploymentLabel}</span>
+      {activeInstance && (
+        <StatusBadge
+          status={instanceSemanticStatus(activeInstance.state)}
+          label={`${stateBadgeLabel(activeInstance.state, t)}${activeInstance.product_version ? ` · v${activeInstance.product_version}` : ''}`}
+        />
+      )}
+      {!canWrite && <StatusBadge status="permission-denied" label={t.readOnlySessionBanner} />}
+      {sseState && sseState !== 'idle' && (
+        <span
+          className="sse-status-inline"
+          data-testid="sse-status-chip"
+          data-sse-state={sseState}
+          title={sseCursor ? `SSE cursor: ${sseCursor}` : undefined}
+        >
+          <StatusBadge
+            status={
+              sseState === 'live'
+                ? 'healthy'
+                : sseState === 'paused' || sseState === 'connecting' || sseState === 'reconnecting'
+                  ? 'warning'
+                  : sseState === 'stale'
+                    ? 'stale'
+                    : 'critical'
+            }
+            label={
+              sseState === 'live'
+                ? t.sseLive
+                : sseState === 'connecting'
+                  ? t.sseConnecting
+                  : sseState === 'reconnecting'
+                    ? t.sseReconnecting
+                    : sseState === 'stale'
+                      ? t.sseStale
+                      : sseState === 'paused'
+                        ? t.ssePaused
+                        : sseState === 'unauthorized'
+                          ? t.sseUnauthorized
+                          : t.sseClosed
+            }
+          />
+          {onToggleSsePause && (sseState === 'live' || sseState === 'paused' || sseState === 'stale') && (
+            <button
+              type="button"
+              className="btn ghost xs"
+              data-testid="sse-pause-toggle"
+              onClick={onToggleSsePause}
+              title={sseState === 'paused' ? t.sseResumeBtn : t.ssePauseBtn}
+              aria-label={sseState === 'paused' ? t.sseResumeBtn : t.ssePauseBtn}
+            >
+              {sseState === 'paused' ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
+              <span className="topbar-sse-btn-label">{sseState === 'paused' ? t.sseResumeBtn : t.ssePauseBtn}</span>
+            </button>
+          )}
+          {onReconnectSse && (sseState === 'stale' || sseState === 'reconnecting' || sseState === 'error' || sseState === 'closed') && (
+            <button
+              type="button"
+              className="btn ghost xs"
+              data-testid="sse-reconnect-btn"
+              onClick={onReconnectSse}
+            >
+              {t.sseReconnectBtn}
+            </button>
+          )}
+        </span>
+      )}
+      {stale && <StatusBadge status="stale" label={t.statusStale} />}
+      {journalLocked && <StatusBadge status="critical" label={t.journalLockedTitle} />}
+    </div>
+  )
+
   const headerActions = (
     <div className="shell-controls">
+      {statusBadges}
+      <span className="topbar-divider" aria-hidden="true" />
       {instances.length > 0 && (
         <label className="compact-select">
           <span className="sr-only">{t.instanceSelector}</span>
@@ -271,78 +346,6 @@ export function ShellLayout({
     </div>
   )
 
-  const statusStrip = (
-    <>
-      <span className="status-chip">{deploymentLabel}</span>
-      {activeInstance && (
-        <StatusBadge
-          status={instanceSemanticStatus(activeInstance.state)}
-          label={`${stateBadgeLabel(activeInstance.state, t)}${activeInstance.product_version ? ` · v${activeInstance.product_version}` : ''}`}
-        />
-      )}
-      {!canWrite && <StatusBadge status="permission-denied" label={t.readOnlySessionBanner} />}
-      {sseState && sseState !== 'idle' && (
-        <span
-          className="sse-status-inline"
-          data-testid="sse-status-chip"
-          data-sse-state={sseState}
-          title={sseCursor ? `SSE cursor: ${sseCursor}` : undefined}
-        >
-          <StatusBadge
-            status={
-              sseState === 'live'
-                ? 'healthy'
-                : sseState === 'paused' || sseState === 'connecting' || sseState === 'reconnecting'
-                  ? 'warning'
-                  : sseState === 'stale'
-                    ? 'stale'
-                    : 'critical'
-            }
-            label={
-              sseState === 'live'
-                ? t.sseLive
-                : sseState === 'connecting'
-                  ? t.sseConnecting
-                  : sseState === 'reconnecting'
-                    ? t.sseReconnecting
-                    : sseState === 'stale'
-                      ? t.sseStale
-                      : sseState === 'paused'
-                        ? t.ssePaused
-                        : sseState === 'unauthorized'
-                          ? t.sseUnauthorized
-                          : t.sseClosed
-            }
-          />
-          {onToggleSsePause && (sseState === 'live' || sseState === 'paused' || sseState === 'stale') && (
-            <button
-              type="button"
-              className="btn ghost xs"
-              data-testid="sse-pause-toggle"
-              onClick={onToggleSsePause}
-              title={sseState === 'paused' ? t.sseResumeBtn : t.ssePauseBtn}
-            >
-              {sseState === 'paused' ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
-              <span>{sseState === 'paused' ? t.sseResumeBtn : t.ssePauseBtn}</span>
-            </button>
-          )}
-          {onReconnectSse && (sseState === 'stale' || sseState === 'reconnecting' || sseState === 'error' || sseState === 'closed') && (
-            <button
-              type="button"
-              className="btn ghost xs"
-              data-testid="sse-reconnect-btn"
-              onClick={onReconnectSse}
-            >
-              {t.sseReconnectBtn}
-            </button>
-          )}
-        </span>
-      )}
-      {stale && <StatusBadge status="stale" label={t.statusStale} />}
-      {journalLocked && <StatusBadge status="critical" label={t.journalLockedTitle} />}
-    </>
-  )
-
   return (
     <AppShell
       layout={mapSkinShell(skin.shell)}
@@ -353,7 +356,6 @@ export function ShellLayout({
       style={themeStyle}
       brand={brand}
       headerActions={headerActions}
-      statusStrip={statusStrip}
       navItems={shellNavItems}
       activeNavId={activeTab}
       onSelectNav={id => onSelectTab(id as NavTab)}

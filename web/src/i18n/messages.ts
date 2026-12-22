@@ -144,7 +144,7 @@ const en = {
   ruleExplainTitle: 'Offline Rule Explain (No Live DNS)',
   explainTarget: 'Domain, IP, or CIDR',
   explainRun: 'Explain Match',
-  offlineDisclaimer: 'Offline static match against active verified rules only (runtime_verified=false, dns_resolved=false).',
+  offlineDisclaimer: 'Offline static match against active verified rules only (no live DNS resolution).',
   // Endpoints
   endpointsTitle: 'Nodes, Endpoints & Proxy Cores',
   observedCatalogNote: 'Hub displays authorized endpoints observed from paired Outposts (read-only). Switch to an Outpost instance for targeted endpoint or core operations.',
@@ -712,7 +712,7 @@ const zhCN: Record<keyof typeof en, string> = {
   ruleExplainTitle: '离线规则解释（无实时 DNS）',
   explainTarget: '域名、IP 或 CIDR 网段',
   explainRun: '解释匹配',
-  offlineDisclaimer: '仅基于当前活动已验证规则静态匹配（runtime_verified=false，dns_resolved=false），不保证实时 DNS 判决。',
+  offlineDisclaimer: '仅基于当前活动已验证规则静态匹配，不执行实时 DNS 解析。',
   endpointsTitle: '节点、端点与代理核心',
   observedCatalogNote: 'Hub 仅展示来自已配对 Outpost 的授权端点目录（只读）。请切换至本机 Outpost 实例执行定向端点或核心运维。',
   editEndpoint: '定向编辑端点',
@@ -1199,7 +1199,24 @@ export function translateStatus(raw: string, t: ConsoleMessages): string {
     case 'local_outpost_authoritative':
       return t.authorityLocalOutpost
     case 'ok':
+    case 'valid':
       return t.statusHealthy
+    case 'loading':
+      return t.loading
+    case 'remote_outpost_readonly':
+      return t.fedRemoteReadOnly
+    case 'client_managed':
+      return t.routingModeClientManaged
+    case 'hub_locked':
+      return t.routingModeHubLocked
+    case 'minimal_en':
+      return t.namingPresetMinimalEn
+    case 'professional':
+      return t.namingPresetProfessional
+    case 'bilingual_emoji':
+      return t.namingPresetBilingualEmoji
+    case 'star_wars':
+      return t.namingPresetStarWars
     case 'warning':
       return t.warningLabel
     case 'critical':
@@ -1247,6 +1264,8 @@ export function translateWidgetId(id: string, t: ConsoleMessages): string {
       return t.widgetActionAlerts
     case 'resource-telemetry':
       return t.widgetResourceTelemetry
+    case 'live-flows-summary':
+      return t.liveFlowsTitle
     default:
       return id
   }

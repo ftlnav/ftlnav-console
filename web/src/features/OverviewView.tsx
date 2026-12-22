@@ -68,9 +68,10 @@ function buildOverviewDocument(
   hiddenWidgets: string[],
   t: ConsoleMessages,
 ): DashboardDocument {
-  const visible = widgetOrder.filter(
-    id => !hiddenWidgets.includes(id) && !(instance?.product === 'outpost' && id === 'routing-policy'),
-  )
+  // For Outpost, replace Hub-only routing-policy slot with Outpost-native live-flows-summary so both roles keep a balanced 8-card 4x2 / 2x4 grid
+  const visible = widgetOrder
+    .map(id => (instance?.product === 'outpost' && id === 'routing-policy' ? 'live-flows-summary' : id))
+    .filter((id, idx, arr) => !hiddenWidgets.includes(id) && arr.indexOf(id) === idx)
   const widgets = visible.map(id => {
     const type =
       id === 'federation-summary' || id === 'endpoint-status' || id === 'resource-telemetry'
@@ -97,7 +98,6 @@ function buildOverviewDocument(
     id: `ftlnav-overview-${instance?.alias ?? 'empty'}`,
     title: instance ? `${instance.alias} (${instance.product})` : 'Overview',
     revision: 1,
-    defaultProfile: 'landscape',
     instances: widgets,
     layouts: { ultrawide, landscape, portrait, compact },
   }
@@ -512,12 +512,14 @@ export function OverviewView({
     [instance, widgetOrder, hiddenWidgets, t],
   )
 
+  const isInitialLoading = sectionHealth.status === 'loading' && !statusData && !snapshotData
+
   const observations: Observations = useMemo(() => {
     const ts = observedAt || new Date().toISOString()
     return {
       'instance-health': {
         sourceId: 'instance-health',
-        quality: sectionHealth.status === 'healthy' ? 'measured' : 'unavailable',
+        quality: sectionHealth.status === 'healthy' ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
         observedAt: ts,
         model: {
           kind: 'status',
@@ -525,15 +527,17 @@ export function OverviewView({
             {
               id: 'service',
               label: instance?.name ?? instance?.alias ?? '—',
-              status: toStatusValue(healthRaw),
-              detail: `${instance?.product?.toUpperCase() ?? ''} v${instance?.product_version ?? '?'} · ${stateBadgeLabel(instance?.state, t)}`,
+              status: isInitialLoading ? 'pending' : toStatusValue(healthRaw),
+              detail: isInitialLoading
+                ? t.loading
+                : `${instance?.product?.toUpperCase() ?? ''} v${instance?.product_version ?? '?'} · ${stateBadgeLabel(instance?.state, t)}`,
             },
           ],
         },
       },
       'federation-summary': {
         sourceId: 'federation-summary',
-        quality: pairs !== null ? 'measured' : 'unavailable',
+        quality: pairs !== null ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
         observedAt: ts,
         model: {
           kind: 'metric',
@@ -544,7 +548,7 @@ export function OverviewView({
       },
       'endpoint-status': {
         sourceId: 'endpoint-status',
-        quality: endpoints !== null ? 'measured' : 'unavailable',
+        quality: endpoints !== null ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
         observedAt: ts,
         model: {
           kind: 'metric',
@@ -555,7 +559,7 @@ export function OverviewView({
       },
       'certificate-expiry': {
         sourceId: 'certificate-expiry',
-        quality: certificates !== null ? 'measured' : 'unavailable',
+        quality: certificates !== null ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
         observedAt: ts,
         model: {
           kind: 'status',
@@ -569,23 +573,44 @@ export function OverviewView({
       },
       'routing-policy': {
         sourceId: 'routing-policy',
-        quality: statusData ? 'measured' : 'unavailable',
+        quality: statusData ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
         observedAt: ts,
         model: {
           kind: 'status',
           items: [
             {
               id: 'policy',
-              label: String(statusData?.default_policy ?? '—'),
-              status: toStatusValue(String((statusData?.rules as Record<string, unknown> | undefined)?.status ?? 'unknown')),
+              label: String(statusData?.default_policy ?? (isInitialLoading ? t.loading : '—')),
+              status: isInitialLoading
+                ? 'pending'
+                : toStatusValue(String((statusData?.rules as Record<string, unknown> | undefined)?.status ?? 'unknown')),
               detail: `${t.revision}: ${revision || '—'}`,
+            },
+          ],
+        },
+      },
+      'live-flows-summary': {
+        sourceId: 'live-flows-summary',
+        quality: sectionHealth.status === 'healthy' ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
+        observedAt: ts,
+        model: {
+          kind: 'status',
+          items: [
+            {
+              id: 'live-flows',
+              label: instance?.alias ?? 'outpost',
+              status: isInitialLoading ? 'pending' : instance?.state === 'online' ? 'healthy' : 'unknown',
+              detail:
+                locale === 'zh-CN'
+                  ? '本机代理面实时流向观测（仅统计经由 Outpost 的代理连接）'
+                  : 'Local Outpost proxy-plane live flow monitor (proxy connections only)',
             },
           ],
         },
       },
       'recent-events': {
         sourceId: 'recent-events',
-        quality: auditItems !== null ? 'measured' : 'unavailable',
+        quality: auditItems !== null ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
         observedAt: ts,
         model: {
           kind: 'events',
@@ -610,7 +635,7 @@ export function OverviewView({
       },
       'resource-telemetry': {
         sourceId: 'resource-telemetry',
-        quality: rssMbNum !== null ? 'measured' : 'unavailable',
+        quality: rssMbNum !== null ? 'measured' : isInitialLoading ? 'stale' : 'unavailable',
         observedAt: ts,
         model: {
           kind: 'metric',
@@ -620,7 +645,7 @@ export function OverviewView({
         },
       },
     }
-  }, [instance, statusData, certificates, pairs, endpoints, auditItems, alerts, rssMbNum, healthRaw, sectionHealth.status, observedAt, revision, t])
+  }, [instance, statusData, certificates, pairs, endpoints, auditItems, alerts, rssMbNum, healthRaw, sectionHealth.status, isInitialLoading, observedAt, revision, locale, t])
 
   // P0-05 fix: NEVER fabricate 100/75/35 health percentages! Compute exact verified checks x/y.
   const sectionCheckList = [
@@ -701,7 +726,7 @@ export function OverviewView({
                     : undefined
                 }
                 motion={effectiveMotion}
-                inactiveLabel={t.telemetryQualityMissing}
+                inactiveLabel={liveUpBps !== null || liveDownBps !== null ? '0 B/s' : t.telemetryQualityMissing}
               />
             }
           >
@@ -917,7 +942,7 @@ export function OverviewView({
           <h1 id="overview-heading">{t.overviewTitle}</h1>
           <StatusBadge status={healthSemantic} label={translateStatus(healthRaw, t)} />
         </header>
-        <article className="panel">
+        <article className="panel minimal-kv-panel">
           <KeyValueList
             items={[
               { key: 'inst', label: t.instanceSelector, value: `${instance?.alias ?? '—'} (${instance?.product ?? '—'})` },
@@ -947,14 +972,21 @@ export function OverviewView({
               emptyTitle={t.noAttentionItems}
             />
           </article>
-          <EventTimeline
-            title={t.widgetRecentEvents}
-            events={timelineEvents}
-            emptyTitle={t.statusEmpty}
-            filterPlaceholder={t.searchPlaceholder}
-            detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
-            statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
-          />
+          {timelineEvents.length > 0 ? (
+            <EventTimeline
+              title={t.widgetRecentEvents}
+              events={timelineEvents}
+              emptyTitle={t.statusEmpty}
+              filterPlaceholder={t.searchPlaceholder}
+              detailsLabel={locale === 'zh-CN' ? '详情' : 'Details'}
+              statusFilterLabels={locale === 'zh-CN' ? { all: '全部', healthy: '正常', warning: '告警', critical: '失败', unknown: '未知' } : undefined}
+            />
+          ) : (
+            <article className="panel">
+              <h2>{t.widgetRecentEvents}</h2>
+              <p className="muted-text">{t.statusEmpty}</p>
+            </article>
+          )}
         </div>
       </section>
     )
@@ -1006,7 +1038,18 @@ export function OverviewView({
       >
         <div className="inline-actions" style={{ justifyContent: 'space-between', width: '100%' }}>
           <div className="inline-actions">
-            <StatusBadge status={isMeasuredLive ? 'healthy' : 'info'} label={t.navTelemetry} />
+            <StatusBadge
+              status={isMeasuredLive ? 'healthy' : 'info'}
+              label={
+                isMeasuredLive
+                  ? locale === 'zh-CN'
+                    ? '实时活跃'
+                    : 'Live'
+                  : locale === 'zh-CN'
+                    ? '实时遥测'
+                    : 'Live Telemetry'
+              }
+            />
             <span className="mono-sub" style={{ display: 'inline', fontSize: '0.82rem', color: 'var(--dc-text)' }}>
               {liveUpBps !== null || liveDownBps !== null
                 ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')} · 24h: ${formatUnitValue(total24hBytes ?? 0, 'bytes')}`
@@ -1015,7 +1058,7 @@ export function OverviewView({
           </div>
           {onNavigate && (
             <button type="button" className="btn small" onClick={() => onNavigate('telemetry')}>
-              {t.navTelemetry}
+              {locale === 'zh-CN' ? '遥测详情 →' : 'Telemetry →'}
             </button>
           )}
         </div>

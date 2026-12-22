@@ -429,11 +429,15 @@ export function LiveFlowsView({
   )
 
   const emptyMessage =
-    snapshot?.mode === 'off'
-      ? t.liveFlowsEmptyOff
-      : snapshot?.capturing
-        ? t.liveFlowsEmptyWaiting
-        : t.liveFlowsEmptyIdle
+    !writable && !snapshot?.capturing
+      ? t.close === '关闭'
+        ? '当前为只读会话，请使用管理员登录码登录后开启实时流向采集。'
+        : 'Read-only session: sign in with an admin login code to start live capture.'
+      : snapshot?.mode === 'off'
+        ? t.liveFlowsEmptyOff
+        : snapshot?.capturing
+          ? t.liveFlowsEmptyWaiting
+          : t.liveFlowsEmptyIdle
 
   const cardPageSize = compactDrawer ? 12 : 20
   const totalCardPages = Math.max(1, Math.ceil(filteredEvents.length / cardPageSize))
@@ -470,7 +474,7 @@ export function LiveFlowsView({
         </div>
       )}
 
-      <article className="panel" data-testid="live-flows-toolbar-panel">
+      <article className="panel live-flows-toolbar-panel" data-testid="live-flows-toolbar-panel">
         <LiveStreamToolbar
           status={toolbarSemanticStatus}
           statusLabel={toolbarStatusLabel}

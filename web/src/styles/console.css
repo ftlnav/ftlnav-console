@@ -1,13 +1,15 @@
-@layer reset, shell;
-
 @layer reset {
   *, *::before, *::after {
     box-sizing: border-box;
   }
-  body {
-    margin: 0;
+  html, body, #root {
+    min-height: 100%;
+    width: 100%;
     background: var(--dc-canvas, #101114);
     color: var(--dc-text, #f2f4f8);
+  }
+  body {
+    margin: 0;
     font-family: var(--dc-font, system-ui, -apple-system, sans-serif);
   }
   button, input, select, textarea {
@@ -20,8 +22,8 @@
   }
 }
 
-@layer shell {
-  .sr-only {
+/* Console styles sit unlayered after Framework styles.css so Console overrides win predictably */
+.sr-only {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -80,20 +82,33 @@
     background: var(--dc-canvas);
   }
 
-  /* Compact AppShell Header & Status Strip for Higher Above-the-Fold Density */
-  .dc-app-shell .dc-shell-topbar {
-    min-block-size: 48px;
-    padding: 5px 14px;
-    --dc-topbar-h: 48px;
+  .dc-app-shell {
+    width: 100%;
+    min-height: 100dvh;
+    background: var(--dc-canvas);
   }
-  .dc-app-shell .dc-shell-status-strip {
-    padding: 4px 14px;
-    gap: 8px;
-    font-size: 0.78rem;
+  .dc-app-shell .dc-shell-body {
+    width: 100%;
+    flex: 1 1 auto;
+  }
+  .dc-app-shell .dc-shell-topbar {
+    width: 100%;
+    min-block-size: 50px;
+    padding: 6px 16px;
+    gap: 10px;
+    --dc-topbar-h: 50px;
   }
   .dc-app-shell .dc-shell-main {
-    padding: 10px 14px 20px;
-    gap: 10px;
+    width: 100%;
+    max-width: none;
+    padding: 12px 18px 24px;
+    gap: 12px;
+    background: var(--dc-canvas);
+  }
+  .dc-app-shell[data-skin="minimal"] .dc-shell-body {
+    max-width: none;
+    width: 100%;
+    margin-inline: 0;
   }
 
   /* Login Screen */
@@ -167,21 +182,47 @@
     min-height: 34px;
     box-sizing: border-box;
   }
-  .dc-shell-status-strip,
+  .topbar-status-cluster,
   .sse-status-inline {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
   }
-  .dc-shell-status-strip .status-chip,
-  .dc-shell-status-strip .dc-status-badge,
-  .dc-shell-status-strip .btn {
+  .topbar-status-cluster .status-chip,
+  .topbar-status-cluster .dc-status-badge,
+  .topbar-status-cluster .btn {
     height: 28px;
     min-height: 28px;
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
+  }
+  .topbar-divider {
+    width: 1px;
+    height: 20px;
+    background: var(--dc-border);
+    margin: 0 2px;
+    flex-shrink: 0;
+  }
+  .btn-group-divider {
+    width: 1px;
+    height: 22px;
+    background: var(--dc-border);
+    margin: 0 2px;
+    align-self: center;
+    flex-shrink: 0;
+  }
+  .panel-title-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .starter-pack-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
   }
   .dc-graph-header .btn,
   .dc-graph-toolbar button,
@@ -431,20 +472,29 @@
     border-bottom: 1px solid var(--dc-border);
   }
 
-  /* Side-by-side grids stay 2-column cleanly on 1280px+ laptops even with expanded sidebar */
+  /* Side-by-side grids: equal height & full-width adaptive across landscape + portrait */
   .two-col-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
-    align-items: start;
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+    align-items: stretch;
+    gap: 12px;
     min-width: 0;
   }
   .split-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
-    align-items: start;
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
+    align-items: stretch;
+    gap: 12px;
     min-width: 0;
+  }
+  .two-col-grid > .panel,
+  .two-col-grid > .dc-hud-frame,
+  .two-col-grid > .dc-timeline,
+  .two-col-grid > .dc-diagnostics-panel,
+  .split-grid > .panel,
+  .split-grid > .dc-timeline,
+  .split-grid > .dc-diagnostics-panel {
+    height: 100%;
   }
   .wizard-grid, .grid-form {
     display: grid;
@@ -558,7 +608,13 @@
     min-width: 0;
     font-size: 0.81rem;
   }
-  .inline-form input, .inline-form select { width: auto; flex: 1 1 130px; }
+  .inline-form input, .inline-form select { width: auto; flex: 0 1 260px; max-width: 340px; }
+  .panel .stack-form select,
+  .panel .stack-form input[type="text"],
+  .panel .stack-form input[type="number"],
+  .panel .stack-form input[type="password"] {
+    max-width: 420px;
+  }
   .search-input { width: auto; min-width: 170px; max-width: 240px; }
   fieldset {
     border: 1px solid var(--dc-border);
@@ -901,9 +957,9 @@
   }
   .hud-three-col {
     display: grid;
-    grid-template-columns: minmax(180px, 220px) minmax(0, 1fr) minmax(180px, 220px);
-    gap: 10px;
-    align-items: start;
+    grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(200px, 240px);
+    gap: 12px;
+    align-items: stretch;
   }
   .hud-wing {
     display: flex;
@@ -911,7 +967,11 @@
     gap: 8px;
     min-width: 0;
   }
-  .hud-center { min-width: 0; }
+  .hud-wing > * {
+    flex: 1 1 0;
+  }
+  .hud-center { min-width: 0; display: flex; flex-direction: column; }
+  .hud-center > * { flex: 1 1 auto; }
 
   /* 4. Minimal (editorial hairline structure across EVERY page & card) */
   .dc-app-shell[data-skin="minimal"] {
@@ -938,6 +998,18 @@
   .dc-app-shell[data-skin="minimal"] .table-wrap {
     border-radius: 2px;
     border-color: var(--dc-border);
+  }
+  .minimal-kv-panel .dc-kv-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+    column-gap: 32px;
+    row-gap: 6px;
+  }
+  .live-flows-toolbar-panel .dc-live-toolbar {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
   }
 
   /* 008D Outpost Live Flows, Routing Group Simulation & Naming Preset Preview */
@@ -1059,10 +1131,18 @@
     justify-content: center;
   }
 
-  /* Responsive Breakpoints */
-  @media (max-width: 1120px) {
-    .deck-workbench-grid,
+  /* Responsive Breakpoints (Landscape + Portrait + Mobile) */
+  @media (max-width: 1180px), (orientation: portrait) and (max-width: 1180px) {
     .hud-three-col {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .hud-center {
+      grid-column: 1 / -1;
+      order: -1;
+    }
+  }
+  @media (max-width: 1120px) {
+    .deck-workbench-grid {
       grid-template-columns: 1fr;
     }
   }
@@ -1071,10 +1151,21 @@
     .split-grid {
       grid-template-columns: 1fr;
     }
+    .topbar-divider {
+      display: none;
+    }
     .search-input {
       min-width: 0;
       max-width: 100%;
       width: 100%;
+    }
+  }
+  @media (max-width: 640px) {
+    .hud-three-col {
+      grid-template-columns: 1fr;
+    }
+    .topbar-sse-btn-label {
+      display: none;
     }
   }
   @media (max-width: 768px) {
@@ -1087,6 +1178,9 @@
     .shell-controls .btn,
     .shell-controls select {
       min-height: 44px;
+    }
+    .topbar-status-cluster .btn {
+      min-height: 32px;
     }
     .dc-shell-mobile-trigger,
     .dc-drawer-close {
@@ -1135,15 +1229,14 @@
       height: auto !important;
     }
   }
-}
 
-/* Classic topbar: prevent clipping 8-item nav & logout wrap on 1280px–1560px viewports */
-@media (min-width: 841px) and (max-width: 1560px) {
+/* Classic topbar: clean 2-row header (Row 1 = Brand + Merged Status + Controls, Row 2 = Full-width Nav Tabs) on all desktop & portrait tablet widths */
+@media (min-width: 841px) {
   .dc-app-shell[data-shell='topbar'] .dc-shell-topbar,
   .dc-app-shell[data-skin='classic'] .dc-shell-topbar {
     flex-wrap: wrap;
-    row-gap: 5px;
-    padding: 5px 14px;
+    row-gap: 6px;
+    padding: 6px 16px;
   }
   .dc-app-shell[data-shell='topbar'] .dc-shell-topbar-left,
   .dc-app-shell[data-skin='classic'] .dc-shell-topbar-left {
@@ -1151,8 +1244,9 @@
   }
   .dc-app-shell[data-shell='topbar'] .dc-shell-topbar-actions,
   .dc-app-shell[data-skin='classic'] .dc-shell-topbar-actions {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 6px;
   }
   .dc-app-shell[data-shell='topbar'] .dc-shell-topbar-nav,
@@ -1160,7 +1254,7 @@
     order: 3;
     flex: 1 0 100%;
     border-top: 1px solid var(--dc-border);
-    padding-top: 4px;
-    overflow-x: visible;
+    padding-top: 5px;
+    overflow-x: auto;
   }
 }
