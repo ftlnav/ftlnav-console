@@ -11,11 +11,11 @@ node_digest=e798599612f4bb71333a3397ab0d095fd62214e115aea45aa858a145fc72d67e
 pnpm_version=11.25.0
 
 framework_repo=https://github.com/JerrySkywalker/dashboard-collections.git
-framework_commit=34b83ddb2fde1b6140b32965313b3bcf2990244c
+framework_commit=16f3806edcf4819caa923c6eb385c0c1ba9f57a0
 framework_lock_sha=973922f0fc687f268ae5adc04cc1897a8df9f608ba44d58c1e679c451f59f6ce
-framework_tgz_name=dashboard-collections-framework-0.5.0-rc.4.tgz
-framework_tgz_bytes=345788
-framework_tgz_sha=8590f8eb6d797c75d189676981cae1d0462cb016e1f38f5da3374ee6cf9f13f6
+framework_tgz_name=dashboard-collections-framework-0.5.0-rc.5.tgz
+framework_tgz_bytes=345866
+framework_tgz_sha=003a4f1c0db1acabb60d82c0432381b81db9cd886cfe0cb533a6c7f9d5cbc723
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
