@@ -27,6 +27,7 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
   const [consoleAudit, setConsoleAudit] = useState<Record<string, unknown>[]>([])
   const [productOps, setProductOps] = useState<OperationRecord[]>([])
   const [revision, setRevision] = useState('')
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   const isOutpost = instance.product === 'outpost'
@@ -36,6 +37,7 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
   useEffect(() => {
     const controller = new AbortController()
     let cancelled = false
+    setLoading(true)
     setError('')
     setCerts(null)
     setDiagnostics(null)
@@ -92,7 +94,9 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
         setBeacon(null)
       }
     }
-    void Promise.all(tasks)
+    void Promise.all(tasks).finally(() => {
+      if (!cancelled && !controller.signal.aborted) setLoading(false)
+    })
     return () => {
       cancelled = true
       controller.abort()
@@ -379,12 +383,19 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
 
         {/* Diagnostics & Safe Settings-Only Backup (no double-boxed outer .panel) */}
         <div className="telemetry-compact-kpi">
-          <DiagnosticsPanel
-            title={t.diagnosticsTitle}
-            checks={diagnosticChecks}
-            rawPayload={diagnostics ?? undefined}
-            rawLabel={t.rawDiagnosticsLabel}
-          />
+          {diagnosticChecks.length > 0 ? (
+            <DiagnosticsPanel
+              title={t.diagnosticsTitle}
+              checks={diagnosticChecks}
+              rawPayload={diagnostics ?? undefined}
+              rawLabel={t.rawDiagnosticsLabel}
+            />
+          ) : (
+            <article className="panel">
+              <h2>{t.diagnosticsTitle}</h2>
+              <p className="muted-text">{loading ? t.loading : t.statusEmpty}</p>
+            </article>
+          )}
           {writable && (
             <div className="inline-actions">
               <button
@@ -411,7 +422,9 @@ export function OperationsView({ instance, canWrite, refreshTick, t, onPlan }: P
       {/* Controlled Native CLI Handoff */}
       <article className="panel">
         <h2>
-          <Terminal size={16} aria-hidden="true" /> {t.controlledCliTitle}
+          <span className="panel-title-inline">
+            <Terminal size={16} aria-hidden="true" /> {t.controlledCliTitle}
+          </span>
         </h2>
         <p className="muted-text">{t.controlledCliNote}</p>
         <ul className="plain-list mono-list">

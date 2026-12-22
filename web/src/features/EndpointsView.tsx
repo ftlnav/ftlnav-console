@@ -18,6 +18,7 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan, onIn
   const [cores, setCores] = useState<Record<string, unknown>[]>([])
   const [revision, setRevision] = useState('')
   const [configDigest, setConfigDigest] = useState('')
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   const [editingId, setEditingId] = useState('')
@@ -30,8 +31,12 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan, onIn
   const writable = canWrite && instance.write_supported && isOutpost
 
   useEffect(() => {
-    if (instance.state !== 'online') return
+    if (instance.state !== 'online') {
+      setLoading(false)
+      return
+    }
     let cancelled = false
+    setLoading(true)
     setError('')
     const calls: Promise<unknown>[] = [api.getEndpoints(instance.alias)]
     if (isOutpost) calls.push(api.getCores(instance.alias))
@@ -51,6 +56,9 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan, onIn
       })
       .catch(err => {
         if (!cancelled) setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true
@@ -104,7 +112,7 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan, onIn
               {endpoints.length === 0 ? (
                 <tr>
                   <td colSpan={isOutpost ? 7 : 4} className="muted-text">
-                    —
+                    {loading ? t.loading : '—'}
                   </td>
                 </tr>
               ) : (
@@ -229,7 +237,7 @@ export function EndpointsView({ instance, canWrite, refreshTick, t, onPlan, onIn
                 {cores.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="muted-text">
-                      —
+                      {loading ? t.loading : '—'}
                     </td>
                   </tr>
                 ) : (

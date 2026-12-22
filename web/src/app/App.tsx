@@ -161,6 +161,23 @@ export function App() {
   )
   const effectiveAppearance = previewTheme?.preset ?? baseAppearance
   const resolvedTheme = useResolvedTheme(effectiveAppearance, previewTheme?.pack ? [previewTheme.pack] : [])
+
+  // Sync resolved theme CSS custom properties to documentElement so full viewport background matches every theme/mode seamlessly
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.themeMode = resolvedTheme.mode
+    const entries = Object.entries(resolvedTheme.css)
+    for (const [k, v] of entries) {
+      if (k.startsWith('--') && typeof v === 'string') {
+        root.style.setProperty(k, v)
+      }
+    }
+    return () => {
+      for (const [k] of entries) {
+        if (k.startsWith('--')) root.style.removeProperty(k)
+      }
+    }
+  }, [resolvedTheme])
   const activeSkin = useMemo(
     () => previewSkin ?? resolveSkin(session ? preferences.skin : early.skin, preferences.custom_skins),
     [previewSkin, session, preferences.skin, preferences.custom_skins, early.skin],
@@ -263,7 +280,11 @@ export function App() {
         )
       }
       if (activeInstance.product === 'outpost' || deploymentMode === 'combined') {
-        list.push({ id: 'endpoints', label: t.navEndpoints, group: 'outpost' })
+        list.push({
+          id: 'endpoints',
+          label: t.navEndpoints,
+          group: activeInstance.product === 'hub' ? 'hub' : 'outpost',
+        })
       }
       // Outpost Live Proxy Flows ONLY in Outpost workspace (NEVER in Hub-Only or Hub workspace!)
       if (activeInstance.product === 'outpost') {
@@ -445,6 +466,8 @@ export function App() {
         setPairs(null)
         setEndpoints(null)
         setAuditItems(null)
+        setObservedAt('')
+        setRevision('')
         setSectionHealth({
           status: 'loading',
           certificates: 'loading',
@@ -876,6 +899,7 @@ export function App() {
                 previewSkin={previewSkin}
                 session={session}
                 instances={instances}
+                activeInstance={activeInstance}
                 t={t}
                 onSavePreferences={savePreferences}
                 onPreviewTheme={setPreviewTheme}

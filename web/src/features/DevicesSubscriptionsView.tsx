@@ -55,8 +55,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const [subs, setSubs] = useState<Record<string, unknown>[]>([])
   const [endpoints, setEndpoints] = useState<Record<string, unknown>[]>([])
   const [revision, setRevision] = useState('')
-  const [search, setSearch] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [deliveryCaps, setDeliveryCaps] = useState<DeliveryCapabilities | null>(null)
 
@@ -112,12 +111,6 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
     return () => clearRevealedSecret()
   }, [instance.instance_id, clearRevealedSecret])
 
-  // Debounce search input (300ms) so typing never triggers 4 API calls per keystroke (P0-04)
-  useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedSearch(search.trim()), 300)
-    return () => window.clearTimeout(id)
-  }, [search])
-
   // Form states
   const [newUserName, setNewUserName] = useState('')
   const [newDevUserId, setNewDevUserId] = useState('')
@@ -152,14 +145,18 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const writable = canWrite && instance.write_supported
 
   useEffect(() => {
-    if (instance.state !== 'online') return
+    if (instance.state !== 'online') {
+      setLoading(false)
+      return
+    }
     const controller = new AbortController()
     let cancelled = false
+    setLoading(true)
     setError('')
     void Promise.all([
-      api.getUsers(instance.alias, debouncedSearch || undefined, controller.signal),
-      api.getDevices(instance.alias, debouncedSearch || undefined, controller.signal),
-      api.getSubscriptions(instance.alias, debouncedSearch || undefined, controller.signal),
+      api.getUsers(instance.alias, undefined, controller.signal),
+      api.getDevices(instance.alias, undefined, controller.signal),
+      api.getSubscriptions(instance.alias, undefined, controller.signal),
       api.getEndpoints(instance.alias, controller.signal),
       api.getCapabilities(instance.alias, controller.signal).catch(() => null),
     ])
@@ -183,11 +180,14 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
           setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
         }
       })
+      .finally(() => {
+        if (!cancelled && !controller.signal.aborted) setLoading(false)
+      })
     return () => {
       cancelled = true
       controller.abort()
     }
-  }, [instance.instance_id, instance.alias, instance.state, debouncedSearch, refreshTick])
+  }, [instance.instance_id, instance.alias, instance.state, refreshTick])
 
   const handleRevealSubscription = async (sub: Record<string, unknown>, includeYaml: boolean) => {
     const subId = String(sub.id)
@@ -341,9 +341,9 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
               <code className="nowrap-cell">{String(s.policy)}</code>
               <div className="pill-row" style={{ marginTop: 3 }}>
                 <span className={`pill nowrap-cell ${rMode === 'client_managed' ? 'good' : 'warn'}`}>
-                  {rMode === 'client_managed' ? 'client_managed' : 'hub_locked'}
+                  {translateStatus(rMode, t)}
                 </span>
-                <span className="pill nowrap-cell">{preset}</span>
+                <span className="pill nowrap-cell">{translateStatus(preset, t)}</span>
               </div>
             </div>
           )
@@ -708,9 +708,11 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
         <div>
           <h1 id="devices-heading">{t.devicesTitle}</h1>
           <p className="subheading">
-            {deliveryCaps
-              ? `${t.deliveryCenterTitle} · ${deliveryCaps.default_mode} (${deliveryCaps.vault_status})`
-              : t.deliveryLegacyNotice}
+            {loading
+              ? t.loading
+              : deliveryCaps
+                ? `${t.deliveryCenterTitle} · ${deliveryCaps.default_mode} (${deliveryCaps.vault_status})`
+                : t.deliveryLegacyNotice}
           </p>
         </div>
         <div className="actions">
@@ -743,14 +745,6 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
               {t.deliverySwitchModeBtn}: {deliveryCaps.default_mode === 'managed' ? 'managed -> digest_only' : 'digest_only -> managed'}
             </button>
           )}
-          <input
-            type="search"
-            className="search-input"
-            placeholder={t.searchPlaceholder}
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            aria-label={t.searchPlaceholder}
-          />
         </div>
       </header>
 
