@@ -1018,9 +1018,29 @@
     padding: 2px 4px;
     box-shadow: none;
   }
-  .dc-timeline-filters input,
-  .dc-timeline-filters select {
+  .dc-timeline-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .dc-timeline-filters {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    flex: 0 1 auto;
+  }
+  .dc-timeline-filters input.dc-input {
+    width: 170px;
+    min-width: 110px;
+    flex: 0 1 170px;
+  }
+  .dc-timeline-filters select.dc-input {
     width: auto;
+    min-width: 82px;
+    flex: 0 0 auto;
   }
   .dc-app-shell[data-skin="flight-hud"] .dc-geo-card {
     position: relative;
