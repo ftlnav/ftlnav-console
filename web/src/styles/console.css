@@ -1011,6 +1011,22 @@
     padding: 0;
     box-shadow: none;
   }
+  .dc-table-search input {
+    border: 0;
+    background: transparent;
+    min-height: 26px;
+    padding: 2px 4px;
+    box-shadow: none;
+  }
+  .dc-timeline-filters input,
+  .dc-timeline-filters select {
+    width: auto;
+  }
+  .dc-app-shell[data-skin="flight-hud"] .dc-geo-card {
+    position: relative;
+    border-radius: 2px;
+    border: 1px solid color-mix(in srgb, var(--dc-accent) 48%, var(--dc-border));
+  }
 
   /* 008D Outpost Live Flows, Routing Group Simulation & Naming Preset Preview */
   .live-flows-subbar {
@@ -1139,6 +1155,9 @@
     .hud-center {
       grid-column: 1 / -1;
       order: -1;
+    }
+    .topbar-divider {
+      display: none;
     }
   }
   @media (max-width: 1120px) {

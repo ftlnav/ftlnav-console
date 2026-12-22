@@ -13,6 +13,7 @@ import { DataTable, DetailGrid, MetricCard } from '@dashboard-collections/framew
 import {
   api,
   ApiError,
+  type ConsolePreferences,
   type InstanceSummary,
   type SkinManifest,
   type TelemetryBreakdownRow,
@@ -22,14 +23,19 @@ import {
   type TelemetrySnapshot,
 } from '../api/client.ts'
 import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
+import { GeoMapSection } from './GeoMapSection.tsx'
 
 type TimeRangeKey = '1h' | '24h' | '30d' | '365d'
 type RateUnit = 'bytes/s' | 'bits/s'
 
 interface Props {
   instance: InstanceSummary
+  allInstances?: InstanceSummary[]
   deploymentMode: 'hub_only' | 'outpost_only' | 'combined' | 'empty'
   skin?: SkinManifest
+  preferences?: ConsolePreferences
+  effectiveMotion?: 'off' | 'standard'
+  onSavePreferences?: (next: ConsolePreferences) => Promise<void>
   liveSnapshot: TelemetrySnapshot | null
   liveEvents: TelemetryEventItem[] | null
   liveError?: string | null
@@ -103,8 +109,12 @@ function qualityLabel(q: string | undefined, t: ConsoleMessages): string {
 
 export function TelemetryView({
   instance,
+  allInstances = [],
   deploymentMode,
   skin,
+  preferences,
+  effectiveMotion = 'standard',
+  onSavePreferences,
   liveSnapshot,
   liveEvents,
   liveError,
@@ -577,6 +587,20 @@ export function TelemetryView({
       </div>
 
       {/* Compact Storage Budget Gauge placed below the fold so chart stays prominently above fold */}
+      {preferences && (
+        <GeoMapSection
+          instance={instance}
+          allInstances={allInstances.length > 0 ? allInstances : [instance]}
+          telemetrySnapshot={snapshot}
+          preferences={preferences}
+          effectiveMotion={effectiveMotion}
+          locale={locale === 'zh-CN' ? 'zh-CN' : 'en'}
+          canSavePrefs={Boolean(onSavePreferences)}
+          onSavePreferences={onSavePreferences}
+          height={310}
+        />
+      )}
+
       {storage && (
         <div className="panel telemetry-storage-bar">
           <SegmentedGauge

@@ -6,12 +6,15 @@ import { DataTable, type DataTableColumn } from '@dashboard-collections/framewor
 import {
   api,
   ApiError,
+  type ConsolePreferences,
   type InstanceSummary,
   type LiveFlowEvent,
   type LiveFlowMode,
   type LiveFlowSnapshot,
+  type TelemetrySnapshot,
 } from '../api/client.ts'
 import type { ConsoleMessages } from '../i18n/messages.ts'
+import { GeoMapSection } from './GeoMapSection.tsx'
 
 interface AuthEnrichment {
   userName: string
@@ -22,6 +25,11 @@ interface AuthEnrichment {
 interface Props {
   instance: InstanceSummary
   allInstances?: InstanceSummary[]
+  telemetrySnapshot?: TelemetrySnapshot | null
+  preferences?: ConsolePreferences
+  effectiveMotion?: 'off' | 'standard'
+  locale?: 'zh-CN' | 'en'
+  onSavePreferences?: (next: ConsolePreferences) => Promise<void>
   canWrite: boolean
   refreshTick: number
   compactDrawer?: boolean
@@ -78,6 +86,11 @@ function useCompactCards(compactDrawer: boolean): boolean {
 export function LiveFlowsView({
   instance,
   allInstances = [],
+  telemetrySnapshot,
+  preferences,
+  effectiveMotion = 'standard',
+  locale = 'zh-CN',
+  onSavePreferences,
   canWrite,
   refreshTick,
   compactDrawer = false,
@@ -581,6 +594,22 @@ export function LiveFlowsView({
           </div>
         </div>
       </article>
+
+      {!compactDrawer && preferences && (
+        <GeoMapSection
+          instance={instance}
+          allInstances={allInstances.length > 0 ? allInstances : [instance]}
+          telemetrySnapshot={telemetrySnapshot}
+          liveFlowEvents={events}
+          preferences={preferences}
+          effectiveMotion={effectiveMotion}
+          locale={locale}
+          canSavePrefs={Boolean(onSavePreferences)}
+          onSavePreferences={onSavePreferences}
+          title={locale === 'zh-CN' ? '实时代理连接全球跳转图（第一跳 + 第二跳）' : 'Live Proxy Connections World Hop Map (Hop 1 + Hop 2)'}
+          height={290}
+        />
+      )}
 
       <article className="panel" data-testid="live-flows-table-panel">
         {useCardList ? (

@@ -157,7 +157,7 @@ export function SettingsView({
       <header className="workspace-header">
         <div>
           <h1 id="settings-heading">{t.settingsTitle}</h1>
-          <p className="subheading">@dashboard-collections/framework 0.5.0-rc.5 (MIT)</p>
+          <p className="subheading">@dashboard-collections/framework 0.5.0-rc.6 (MIT)</p>
         </div>
         <div className="actions">
           <button
