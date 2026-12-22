@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   DashboardSurface,
   type DashboardDocument,
@@ -143,6 +143,24 @@ export function OverviewView({
   const [editingGrid, setEditingGrid] = useState(false)
   const [graphPlane, setGraphPlane] = useState<'control' | 'data'>('data')
   const [ackedAlerts, setAckedAlerts] = useState<Set<string>>(() => new Set())
+  const [surfaceProfile, setSurfaceProfile] = useState<'portrait' | 'landscape'>(() =>
+    typeof window !== 'undefined' && (window.innerWidth < 960 || window.innerWidth / Math.max(window.innerHeight, 1) < 0.92)
+      ? 'portrait'
+      : 'landscape',
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const sync = () => {
+      const next =
+        window.innerWidth < 960 || window.innerWidth / Math.max(window.innerHeight, 1) < 0.92
+          ? 'portrait'
+          : 'landscape'
+      setSurfaceProfile(next)
+    }
+    window.addEventListener('resize', sync, { passive: true })
+    return () => window.removeEventListener('resize', sync)
+  }, [])
 
   const liveUpBps = telemetrySnapshot?.rates_bps?.upload ?? null
   const liveDownBps = telemetrySnapshot?.rates_bps?.download ?? null
@@ -1066,7 +1084,9 @@ export function OverviewView({
 
       <div className="surface-shell" data-testid="dc-dashboard-surface">
         <DashboardSurface
+          key={`${doc.id}-${surfaceProfile}`}
           dashboard={doc}
+          profile={surfaceProfile}
           dataBySource={observations}
           locale={locale}
           timeZone={timeZone}
