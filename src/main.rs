@@ -70,7 +70,7 @@ struct Options {
     /// Disable all write actions globally (read-only mode).
     #[arg(long = "read-only")]
     read_only: bool,
-    /// Optional trusted HTTPS origin forwarded by a local reverse proxy (e.g. https://console-lax.outerrim.top).
+    /// Optional trusted HTTPS origin forwarded by a local reverse proxy (e.g. https://console-lax.example.test).
     /// Console still binds loopback only and preserves local 127.0.0.1 break-glass access.
     #[arg(long = "trusted-public-origin", global = true)]
     trusted_public_origin: Option<String>,
@@ -3452,7 +3452,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let mut auth_store = AuthStore::open(&dir);
-        let tp = parse_trusted_public_origin("https://console-lax.outerrim.top").unwrap();
+        let tp = parse_trusted_public_origin("https://console-lax.example.test").unwrap();
         auth_store
             .set_oidc_config(
                 OidcConfigUpdate {
@@ -3504,7 +3504,7 @@ mod tests {
         let login_resp = client
             .get(format!("http://{console_addr}/api/v1/auth/oidc/login"))
             .header("Host", console_addr.to_string())
-            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Host", "console-lax.example.test")
             .header("X-Forwarded-Proto", "https")
             .send()
             .await
@@ -3540,7 +3540,7 @@ mod tests {
         let challenge_val = qp.get("code_challenge").unwrap().clone();
         assert_eq!(
             qp.get("redirect_uri").unwrap(),
-            "https%3A%2F%2Fconsole-lax.outerrim.top%2Fapi%2Fv1%2Fauth%2Foidc%2Fcallback"
+            "https%3A%2F%2Fconsole-lax.example.test%2Fapi%2Fv1%2Fauth%2Foidc%2Fcallback"
         );
 
         // 2. Callback WITHOUT ftlnav_oidc_flow cookie MUST fail (Login-CSRF defense)
@@ -3549,7 +3549,7 @@ mod tests {
                 "http://{console_addr}/api/v1/auth/oidc/callback?code=any&state={state_val}"
             ))
             .header("Host", console_addr.to_string())
-            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Host", "console-lax.example.test")
             .header("X-Forwarded-Proto", "https")
             .header("Accept", "application/json")
             .send()
@@ -3561,7 +3561,7 @@ mod tests {
         let login_resp2 = client
             .get(format!("http://{console_addr}/api/v1/auth/oidc/login"))
             .header("Host", console_addr.to_string())
-            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Host", "console-lax.example.test")
             .header("X-Forwarded-Proto", "https")
             .send()
             .await
@@ -3603,7 +3603,7 @@ mod tests {
                 "http://{console_addr}/api/v1/auth/oidc/callback?code=auth-code-ok&state={state2}"
             ))
             .header("Host", console_addr.to_string())
-            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Host", "console-lax.example.test")
             .header("X-Forwarded-Proto", "https")
             .header("Cookie", &flow_ck2)
             .send()
@@ -3626,7 +3626,7 @@ mod tests {
         let sess_resp: Value = client
             .get(format!("http://{console_addr}/api/v1/session"))
             .header("Host", console_addr.to_string())
-            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Host", "console-lax.example.test")
             .header("X-Forwarded-Proto", "https")
             .header("Cookie", &sess_pair)
             .send()
@@ -3644,7 +3644,7 @@ mod tests {
         let login_resp3 = client
             .get(format!("http://{console_addr}/api/v1/auth/oidc/login"))
             .header("Host", console_addr.to_string())
-            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Host", "console-lax.example.test")
             .header("X-Forwarded-Proto", "https")
             .send()
             .await
@@ -3686,7 +3686,7 @@ mod tests {
                 "http://{console_addr}/api/v1/auth/oidc/callback?code=auth-code-denied&state={state3}"
             ))
             .header("Host", console_addr.to_string())
-            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Host", "console-lax.example.test")
             .header("X-Forwarded-Proto", "https")
             .header("Cookie", &flow_ck3)
             .send()

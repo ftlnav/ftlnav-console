@@ -336,9 +336,9 @@ pub fn local_host(address: SocketAddr) -> Result<String> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TrustedPublicOrigin {
-    /// Canonical HTTPS origin without trailing slash, e.g. `https://console-lax.outerrim.top`
+    /// Canonical HTTPS origin without trailing slash, e.g. `https://console-lax.example.test`
     pub origin: String,
-    /// Host authority (`host` or `host:port`), e.g. `console-lax.outerrim.top`
+    /// Host authority (`host` or `host:port`), e.g. `console-lax.example.test`
     pub host_authority: String,
 }
 
@@ -571,11 +571,11 @@ mod tests {
 
     #[test]
     fn trusted_public_origin_requires_https_and_preserves_loopback_break_glass() {
-        assert!(parse_trusted_public_origin("http://console.outerrim.top").is_err());
-        assert!(parse_trusted_public_origin("https://console.outerrim.top/sub").is_err());
-        let tp = parse_trusted_public_origin("https://console-lax.outerrim.top:443/").unwrap();
-        assert_eq!(tp.origin, "https://console-lax.outerrim.top");
-        assert_eq!(tp.host_authority, "console-lax.outerrim.top");
+        assert!(parse_trusted_public_origin("http://console.example.test").is_err());
+        assert!(parse_trusted_public_origin("https://console.example.test/sub").is_err());
+        let tp = parse_trusted_public_origin("https://console-lax.example.test:443/").unwrap();
+        assert_eq!(tp.origin, "https://console-lax.example.test");
+        assert_eq!(tp.host_authority, "console-lax.example.test");
 
         // 1. Direct loopback still works when trusted_public is set
         let mut loop_h = HeaderMap::new();
@@ -592,7 +592,7 @@ mod tests {
         let mut plain_h = HeaderMap::new();
         plain_h.insert(
             header::HOST,
-            axum::http::HeaderValue::from_static("console-lax.outerrim.top"),
+            axum::http::HeaderValue::from_static("console-lax.example.test"),
         );
         plain_h.insert(
             "x-forwarded-proto",
@@ -611,7 +611,7 @@ mod tests {
         );
         https_h.insert(
             "x-forwarded-host",
-            axum::http::HeaderValue::from_static("console-lax.outerrim.top"),
+            axum::http::HeaderValue::from_static("console-lax.example.test"),
         );
         https_h.insert(
             "x-forwarded-proto",
@@ -628,7 +628,7 @@ mod tests {
         );
         https_h.insert(
             header::ORIGIN,
-            axum::http::HeaderValue::from_static("https://console-lax.outerrim.top"),
+            axum::http::HeaderValue::from_static("https://console-lax.example.test"),
         );
         assert_eq!(
             check_request_headers(&https_h, "127.0.0.1:38089", Some(&tp), &Method::POST),

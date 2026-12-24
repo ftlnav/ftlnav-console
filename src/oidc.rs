@@ -956,16 +956,16 @@ mod tests {
             alg: Some("RS256".into()),
             key_use: Some("sig".into()),
             crv: None,
-            n: Some("w6OPSiW8qgs3uqCugFj9EArZvWSzKERg2SLwlaTtLeQs5PYzdnhbe-Xm5oSBbQyML-TfD2hI7KqM28dVnFQi1s3aJ99N787LDLZ_F5-l09Jc8Z9JG2l6OHMCSy7sm2ff9RtozLuRKWqmYMkk0CFsaD5w5Eh62K37dWI1hNjCmrYMP-4iKz7v5vgqP_d30cq5GwkLmdHj8VYxcCCAtk64JR5fWUjeBM6SYOpfWCIAUkYqK1m3KwqQOF_6pO5SJ33SHyGINinEZiefONw0dNgPyvQLv4rXFCGbeDQAn-Bd3FPozeyVtlaBTzA0hhwl0HmXWTvb7GMGDJ08Z9Ln77rQMQ".into()),
+            n: Some("qrNe1ldhWMpYzcwMCEs8ZL5XiUnialgeFub9HRejDGLWz9FoxwW_CCd-GD7aNxLJPoktcPpxtiUxw6Psvur6rAIFVuTEYswZ8ZdkMqVTRGui62ZIMw053arr9zetCtDd4yj0opV6B_sgutj6DRxWIBEyVv9a8oBxXniUzI9OveoNFqJuUonogxIAMWYwRd5tgRzRv6ZHWEbRJh51XV1lDeSS5ryNXtxe_lN4-EBEaY7Gjupd5rkQ5InP1GYYPxMiAGxrnUaZIWlZA_OFex0gUQVQ2uXSsxtYqpZqsRV7TMb5LzF9ymWPD51rkIjsKTgMQdO9JvMndt3Yy5waiwGbCw".into()),
             e: Some("AQAB".into()),
             x: None,
             y: None,
         };
-        let jwt = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImNhc2Rvb3ItcnMyNTYifQ.eyJpc3MiOiJodHRwczovL2Rvb3Iub3V0ZXJyaW0udG9wIiwic3ViIjoiY2FzZG9vci1yc2EtdXNlciIsImF1ZCI6ImZ0bC1jb25zb2xlIiwiZXhwIjoxODAwMDAwMzAwLCJpYXQiOjE4MDAwMDAwMDAsIm5vbmNlIjoicnNhLW5vbmNlLTEifQ.pp8R8zPjeKiyi4e-klR2zboFPXRWEPGkQNGyH1JqFWDufUYk8HwZd0ufh5MLgsez3vh484MAyErg7nCz_Y-sGwOcju8i_VjYfN8soL9sYluKPC8A1NH28-pqjxnTKfGmLlKjVTcdaePgCHJaxTt_NNBUkOdisU7-Lry780no6HPfozJSysqhNnxL7H9DWM9IRTt3Xz-PfFG_pzkEV5I1xTaXnBIRe3sPM-yVrqiv0H-cE2AXFRi_KODhS34XkCUrKjhl9VL7FpeW5kRG97_tKrE-F7Djh3SufUit-_tCHQ4VhFr1qrY8lyQmujN4J0DxBWubBo5pAkaz_jQpOELMeg";
+        let jwt = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImNhc2Rvb3ItcnMyNTYifQ.eyJpc3MiOiJodHRwczovL2Rvb3IuZXhhbXBsZS50ZXN0Iiwic3ViIjoiY2FzZG9vci1yc2EtdXNlciIsImF1ZCI6ImZ0bC1jb25zb2xlIiwiZXhwIjoxODAwMDAwMzAwLCJpYXQiOjE4MDAwMDAwMDAsIm5vbmNlIjoicnNhLW5vbmNlLTEifQ.PbVStpDQYkDS8C4s0U9t1GBU4HVRokYP9pByCTgTB4MeX4rGcIPFUSDJIiFA4EaIV9zT0zSuLI46vmeBqoEB2hXW71Iv2Xxr5OmD_hEojEi-GiUz7OAOOSRwZ2NbJoHoOJzoCk-OOOKPDMfoqvhFfsxKXfVtlXclzJlDVLAM26rNq_AH1zahtvdsVazPsQXoRGLB_XgCpes5vECS2KiqbfpCWe2s7jUxNOAvqRuazC4pcjrBLzfk5uwSvN17sqrg72R1zFB3IY-C_G3hNlJ4nCxDiTugpOjCm6f0ztACTTX93jmKDs6bBvMpnAjoE9648VoK_8MkOcwXocLwuYZtwQ";
         let claims = verify_id_token(
             jwt,
             std::slice::from_ref(&jwk),
-            "https://door.outerrim.top",
+            "https://door.example.test",
             "ftl-console",
             "rsa-nonce-1",
             1_800_000_000,
@@ -1014,7 +1014,7 @@ mod tests {
         let header_b64 = URL_SAFE_NO_PAD
             .encode(serde_json::to_vec(&json!({"alg":"ES256","kid":"ec-1"})).unwrap());
         let claims_val = json!({
-            "iss": "https://door.outerrim.top",
+            "iss": "https://door.example.test",
             "sub": "user-uuid-42",
             "aud": "ftl-console",
             "exp": now + 300,
@@ -1031,7 +1031,7 @@ mod tests {
         let verified_claims = verify_id_token(
             &jwt,
             std::slice::from_ref(&ec_jwk),
-            "https://door.outerrim.top/",
+            "https://door.example.test/",
             "ftl-console",
             "nonce-xyz",
             now,
@@ -1043,7 +1043,7 @@ mod tests {
             verify_id_token(
                 &jwt,
                 std::slice::from_ref(&ec_jwk),
-                "https://door.outerrim.top",
+                "https://door.example.test",
                 "ftl-console",
                 "wrong-nonce",
                 now,
@@ -1056,7 +1056,7 @@ mod tests {
             verify_id_token(
                 &jwt,
                 std::slice::from_ref(&ec_jwk),
-                "https://door.outerrim.top",
+                "https://door.example.test",
                 "ftl-console",
                 "nonce-xyz",
                 now + 400,
@@ -1112,7 +1112,7 @@ mod tests {
             verify_id_token(
                 &ed_jwt,
                 &[ed_jwk],
-                "https://door.outerrim.top",
+                "https://door.example.test",
                 "ftl-console",
                 "nonce-xyz",
                 now,
@@ -1124,10 +1124,10 @@ mod tests {
     #[test]
     fn issuer_validation_enforces_https_except_local_loopback() {
         assert_eq!(
-            validate_oidc_issuer("https://door.outerrim.top/").unwrap(),
-            "https://door.outerrim.top"
+            validate_oidc_issuer("https://door.example.test/").unwrap(),
+            "https://door.example.test"
         );
         assert!(validate_oidc_issuer("http://127.0.0.1:19090").is_ok());
-        assert!(validate_oidc_issuer("http://door.outerrim.top").is_err());
+        assert!(validate_oidc_issuer("http://door.example.test").is_err());
     }
 }
