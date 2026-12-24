@@ -111,6 +111,14 @@ function toStatusValue(raw: string): StatusValue {
   return 'unknown'
 }
 
+/** Strips verbose neighborhood parentheticals from MMDB city labels so graph node cards stay crisp and overflow-free. */
+function compactGeoCity(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  const cleaned = raw.replace(/\s*\([^)]*\)/g, '').trim()
+  if (cleaned.length <= 16) return cleaned
+  return `${cleaned.slice(0, 15)}…`
+}
+
 export function OverviewView({
   instance,
   deploymentMode,
@@ -509,7 +517,7 @@ export function OverviewView({
       for (const orig of telemetrySnapshot?.client_origins ?? []) {
         if (orig.device_id && orig.outpost_instance_id && nowSec - orig.last_seen_ts <= 180) {
           activeOriginPairs.add(`${orig.device_id}::${orig.outpost_instance_id}`)
-          deviceGeoLabel.set(orig.device_id, orig.label)
+          deviceGeoLabel.set(orig.device_id, compactGeoCity(orig.label) ?? orig.country_code)
         }
       }
 
@@ -531,9 +539,11 @@ export function OverviewView({
         const opActive = op.status === 'active' && (opRateTotal > 0 || activeLinksByOutpost.has(op.outId))
         const op24hBytes = opMetrics ? opMetrics.upload_bytes_24h + opMetrics.download_bytes_24h : 0
         const sem: SemanticStatus = op.status === 'active' ? 'healthy' : 'warning'
-        const subtitle = opActive
-          ? `↑ ${formatUnitValue(opMetrics?.upload_bps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(opMetrics?.download_bps ?? 0, 'bytes/s')}`
-          : `${op.geoLabel ? `${op.geoLabel} · ` : ''}24h: ${formatUnitValue(op24hBytes, 'bytes')}`
+        const shortOpGeo = compactGeoCity(op.geoLabel)
+        const subtitle =
+          opActive && opRateTotal > 0
+            ? `↑ ${formatUnitValue(opMetrics?.upload_bps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(opMetrics?.download_bps ?? 0, 'bytes/s')}`
+            : `${shortOpGeo ? `${shortOpGeo} · ` : ''}24h: ${formatUnitValue(op24hBytes, 'bytes')}`
 
         nodes.push({
           id: nodeId,
@@ -541,7 +551,7 @@ export function OverviewView({
           kind: 'OUTPOST',
           status: sem,
           subtitle,
-          badge: opActive ? (isZh ? '转发中' : 'ACTIVE') : op.geoLabel ?? (isZh ? '待命' : 'STANDBY'),
+          badge: opActive ? (isZh ? '转发中' : 'ACTIVE') : shortOpGeo ?? (isZh ? '待命' : 'STANDBY'),
           layer: 1,
           order: opActive ? idx : 50 + idx,
         })
@@ -702,7 +712,7 @@ export function OverviewView({
             kind: 'CLIENT',
             status: !dev.enabled ? 'warning' : isOnline ? 'healthy' : 'unknown',
             subtitle: subText,
-            badge: isOnline ? (geoCity ?? (isZh ? '在线' : 'ONLINE')) : isZh ? '离线/空闲' : 'IDLE',
+            badge: isOnline ? (isZh ? '在线' : 'ONLINE') : isZh ? '离线/空闲' : 'IDLE',
             layer: 0,
             order: isOnline ? idx : 100 + idx,
           })
