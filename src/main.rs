@@ -3327,8 +3327,8 @@ mod tests {
         let idp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let idp_addr = idp_listener.local_addr().unwrap();
         let issuer = format!("http://{idp_addr}");
-        let recorded_challenges: Arc<Mutex<HashMap<String, (String, String, String)>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        type ChallengeMap = HashMap<String, (String, String, String)>;
+        let recorded_challenges: Arc<Mutex<ChallengeMap>> = Arc::new(Mutex::new(HashMap::new()));
 
         let iss_clone = issuer.clone();
         let challenges_token = Arc::clone(&recorded_challenges);

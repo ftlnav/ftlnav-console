@@ -948,33 +948,34 @@ mod tests {
     }
 
     #[test]
-    fn rs256_jwk_verification_matches_rfc7515_appendix_a2_vector_and_rejects_tamper() {
-        // Official IETF RFC 7515 Appendix A.2 RS256 JWS & JWK test vector
+    fn rs256_jwk_id_token_signs_verifies_and_rejects_tamper() {
+        // Cross-implementation test: OpenSSL-signed 2048-bit RS256 ID Token verified by ring JWK (n, e)
         let jwk = JwkKey {
             kty: "RSA".into(),
-            kid: Some("rfc7515-a2".into()),
+            kid: Some("casdoor-rs256".into()),
             alg: Some("RS256".into()),
             key_use: Some("sig".into()),
             crv: None,
-            n: Some(
-                "ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ"
-                    .into(),
-            ),
+            n: Some("w6OPSiW8qgs3uqCugFj9EArZvWSzKERg2SLwlaTtLeQs5PYzdnhbe-Xm5oSBbQyML-TfD2hI7KqM28dVnFQi1s3aJ99N787LDLZ_F5-l09Jc8Z9JG2l6OHMCSy7sm2ff9RtozLuRKWqmYMkk0CFsaD5w5Eh62K37dWI1hNjCmrYMP-4iKz7v5vgqP_d30cq5GwkLmdHj8VYxcCCAtk64JR5fWUjeBM6SYOpfWCIAUkYqK1m3KwqQOF_6pO5SJ33SHyGINinEZiefONw0dNgPyvQLv4rXFCGbeDQAn-Bd3FPozeyVtlaBTzA0hhwl0HmXWTvb7GMGDJ08Z9Ln77rQMQ".into()),
             e: Some("AQAB".into()),
             x: None,
             y: None,
         };
-        let signing_input = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ";
-        let sig_b64 = "cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrB0igcN_IoypGlUPQGe77Rw";
-        let sig = URL_SAFE_NO_PAD.decode(sig_b64).unwrap();
-        assert!(verify_jwt_signature_with_jwk(
-            "RS256",
-            signing_input.as_bytes(),
-            &sig,
-            &jwk
-        ));
+        let jwt = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImNhc2Rvb3ItcnMyNTYifQ.eyJpc3MiOiJodHRwczovL2Rvb3Iub3V0ZXJyaW0udG9wIiwic3ViIjoiY2FzZG9vci1yc2EtdXNlciIsImF1ZCI6ImZ0bC1jb25zb2xlIiwiZXhwIjoxODAwMDAwMzAwLCJpYXQiOjE4MDAwMDAwMDAsIm5vbmNlIjoicnNhLW5vbmNlLTEifQ.pp8R8zPjeKiyi4e-klR2zboFPXRWEPGkQNGyH1JqFWDufUYk8HwZd0ufh5MLgsez3vh484MAyErg7nCz_Y-sGwOcju8i_VjYfN8soL9sYluKPC8A1NH28-pqjxnTKfGmLlKjVTcdaePgCHJaxTt_NNBUkOdisU7-Lry780no6HPfozJSysqhNnxL7H9DWM9IRTt3Xz-PfFG_pzkEV5I1xTaXnBIRe3sPM-yVrqiv0H-cE2AXFRi_KODhS34XkCUrKjhl9VL7FpeW5kRG97_tKrE-F7Djh3SufUit-_tCHQ4VhFr1qrY8lyQmujN4J0DxBWubBo5pAkaz_jQpOELMeg";
+        let claims = verify_id_token(
+            jwt,
+            std::slice::from_ref(&jwk),
+            "https://door.outerrim.top",
+            "ftl-console",
+            "rsa-nonce-1",
+            1_800_000_000,
+        )
+        .expect("OpenSSL-signed RS256 ID Token should verify via ring JWK");
+        assert_eq!(claims["sub"], "casdoor-rsa-user");
 
-        let mut tampered = sig.clone();
+        let parts: Vec<&str> = jwt.split('.').collect();
+        let signing_input = format!("{}.{}", parts[0], parts[1]);
+        let mut tampered = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
         tampered[0] ^= 0x01;
         assert!(!verify_jwt_signature_with_jwk(
             "RS256",
@@ -1071,15 +1072,19 @@ mod tests {
         );
 
         // Casdoor object role `{"name": "ftlnav-admin", "owner": "built-in"}` matches `allowed_roles`
-        let mut role_cfg = OidcConfig::default();
-        role_cfg.allowed_roles = vec!["ftlnav-admin".into()];
+        let role_cfg = OidcConfig {
+            allowed_roles: vec!["ftlnav-admin".into()],
+            ..Default::default()
+        };
         let ident = evaluate_oidc_allowlist(&role_cfg, &verified_claims).unwrap();
         assert_eq!(ident.role, Role::Admin);
         assert_eq!(ident.display_username, "Jerry");
 
         // Unmatched user is denied
-        let mut other_cfg = OidcConfig::default();
-        other_cfg.allowed_users = vec!["someone-else".into()];
+        let other_cfg = OidcConfig {
+            allowed_users: vec!["someone-else".into()],
+            ..Default::default()
+        };
         assert_eq!(
             evaluate_oidc_allowlist(&other_cfg, &verified_claims).unwrap_err(),
             OidcError::AccessDenied
