@@ -1162,6 +1162,24 @@ async fn instances_list(State(state): State<Shared>, headers: HeaderMap) -> Resp
         let probed = probe_instance(instance, &req_id).await;
         items.push(probed);
     }
+    // Invariant: Hub instances ALWAYS precede Outpost instances everywhere in Console, sorted stably by alias.
+    items.sort_by(|a, b| {
+        let rank_a = if a.get("product").and_then(Value::as_str) == Some("hub") {
+            0u8
+        } else {
+            1u8
+        };
+        let rank_b = if b.get("product").and_then(Value::as_str) == Some("hub") {
+            0u8
+        } else {
+            1u8
+        };
+        rank_a.cmp(&rank_b).then_with(|| {
+            let alias_a = a.get("alias").and_then(Value::as_str).unwrap_or("");
+            let alias_b = b.get("alias").and_then(Value::as_str).unwrap_or("");
+            alias_a.cmp(alias_b)
+        })
+    });
     let has_hub = state.instances.values().any(|i| i.product == "hub");
     let has_outpost = state.instances.values().any(|i| i.product == "outpost");
     let deployment_mode = match (has_hub, has_outpost) {
