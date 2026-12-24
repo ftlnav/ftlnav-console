@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { AuthLoginCard } from '@dashboard-collections/framework/auth'
 import { useLocaleMessages, usePreferredLocale } from '@dashboard-collections/framework/i18n-react'
 import { useReducedMotion } from '@dashboard-collections/framework/motion'
 import { ToastProvider, Drawer, type SemanticStatus } from '@dashboard-collections/framework/overlays'
@@ -17,6 +18,7 @@ import {
   ApiError,
   setCsrfToken,
   setUnauthorizedHandler,
+  type AuthProvidersInfo,
   type ConsolePreferences,
   type InstanceSummary,
   type SessionInfo,
@@ -88,7 +90,7 @@ export function App() {
   const [early] = useState(earlyPresentation)
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [authChecked, setAuthChecked] = useState(false)
-  const [loginCode, setLoginCode] = useState('')
+  const [authProviders, setAuthProviders] = useState<AuthProvidersInfo | null>(null)
   const [loginError, setLoginError] = useState('')
   const [loggingIn, setLoggingIn] = useState(false)
 
@@ -211,24 +213,22 @@ export function App() {
 
   useEffect(() => {
     const controller = new AbortController()
-    void api
-      .getSession(controller.signal)
-      .then(info => {
-        if (controller.signal.aborted) return
-        if (info.authenticated && info.csrf_token) {
-          setCsrfToken(info.csrf_token)
-          setSession(info)
-        } else {
-          setSession(null)
-        }
-        setAuthChecked(true)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setSession(null)
-          setAuthChecked(true)
-        }
-      })
+    void Promise.allSettled([
+      api.getSession(controller.signal),
+      api.getAuthProviders(controller.signal),
+    ]).then(([sessRes, provRes]) => {
+      if (controller.signal.aborted) return
+      if (provRes.status === 'fulfilled') {
+        setAuthProviders(provRes.value)
+      }
+      if (sessRes.status === 'fulfilled' && sessRes.value.authenticated && sessRes.value.csrf_token) {
+        setCsrfToken(sessRes.value.csrf_token)
+        setSession(sessRes.value)
+      } else {
+        setSession(null)
+      }
+      setAuthChecked(true)
+    })
     return () => controller.abort()
   }, [])
 
@@ -632,16 +632,37 @@ export function App() {
     rememberPresentation(res.preferences)
   }
 
-  const handleLogin = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!loginCode.trim() || loggingIn) return
+  const handleLoginCode = async ({ code, rememberMe }: { code: string; rememberMe: boolean }) => {
+    if (!code.trim() || loggingIn) return
     setLoggingIn(true)
     setLoginError('')
     try {
-      const info = await api.login(loginCode.trim())
+      const info = await api.login(code.trim(), rememberMe)
       setCsrfToken(info.csrf_token)
       setSession(info)
-      setLoginCode('')
+    } catch (err) {
+      setLoginError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      setLoggingIn(false)
+    }
+  }
+
+  const handleLoginPassword = async ({
+    username,
+    password,
+    rememberMe,
+  }: {
+    username: string
+    password: string
+    rememberMe: boolean
+  }) => {
+    if (!username.trim() || !password || loggingIn) return
+    setLoggingIn(true)
+    setLoginError('')
+    try {
+      const info = await api.loginPassword(username.trim(), password, rememberMe)
+      setCsrfToken(info.csrf_token)
+      setSession(info)
     } catch (err) {
       setLoginError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
     } finally {
@@ -665,8 +686,10 @@ export function App() {
 
   if (!session) {
     return (
-      <div className="login-screen" style={themeStyle} data-appearance-mode={resolvedTheme.mode}>
-        <main className="login-card">
+      <AuthLoginCard
+        themeStyle={themeStyle}
+        appearanceMode={resolvedTheme.mode}
+        brand={
           <div className="brand">
             <span className="brand-mark" aria-hidden="true">
               <i />
@@ -676,30 +699,58 @@ export function App() {
             </span>
             <span>{t.brand}</span>
           </div>
-          <h1>{t.loginTitle}</h1>
-          <p className="muted-text">{t.loginHint}</p>
-          {loginError && (
-            <div className="alert-box danger" role="alert" data-testid="login-error">
-              {loginError}
-            </div>
-          )}
-          <form onSubmit={e => void handleLogin(e)} className="stack-form">
-            <label>
-              <span>{t.loginCodeLabel}</span>
-              <input
-                type="password"
-                autoComplete="one-time-code"
-                value={loginCode}
-                onChange={e => setLoginCode(e.target.value)}
-                data-testid="login-code-input"
-              />
-            </label>
-            <button type="submit" className="btn primary" disabled={loggingIn} data-testid="login-submit-btn">
-              {loggingIn ? t.signingIn : t.loginSubmit}
-            </button>
-          </form>
-        </main>
-      </div>
+        }
+        passwordConfigured={Boolean(authProviders?.password_configured)}
+        localCodeEnabled={authProviders?.local_code_enabled ?? true}
+        defaultPersistentDays={authProviders?.default_persistent_days ?? 14}
+        oidc={
+          authProviders?.oidc
+            ? {
+                enabled: authProviders.oidc.enabled,
+                configured: authProviders.oidc.configured,
+                providerName: authProviders.oidc.provider_name,
+                issuer: authProviders.oidc.issuer,
+                status: authProviders.oidc.status,
+                protocol: authProviders.oidc.protocol,
+                loginUrl: authProviders.oidc.login_url,
+                callbackUrl: authProviders.oidc.callback_url,
+                breakGlassGuaranteed: authProviders.oidc.break_glass_guaranteed,
+              }
+            : {
+                enabled: false,
+                configured: false,
+                providerName: 'Casdoor',
+                status: 'reserved_not_configured',
+                callbackUrl: '/api/v1/auth/oidc/callback',
+                breakGlassGuaranteed: true,
+              }
+        }
+        loading={loggingIn}
+        error={loginError}
+        labels={{
+          title: t.loginTitle,
+          subtitle: t.loginHint,
+          passwordTab: t.authPasswordTab,
+          codeTab: t.authCodeTab,
+          usernameLabel: t.authUsernameLabel,
+          usernamePlaceholder: t.authUsernamePlaceholder,
+          passwordLabel: t.authPasswordLabel,
+          codeLabel: t.loginCodeLabel,
+          rememberMeLabel: t.authRememberLabel,
+          rememberMeHint: t.authRememberHint,
+          submitLabel: t.loginSubmit,
+          submittingLabel: t.signingIn,
+          noPasswordConfiguredHint: t.authBootstrapNote,
+          oidcHeading: t.authOidcHeading,
+          oidcReservedBadge: t.authOidcReservedBadge,
+          oidcActionLabel: t.authOidcActionLabel,
+          oidcReservedHint: t.authOidcReservedHint,
+          oidcCallbackLabel: t.authOidcCallbackLabel,
+          oidcBreakGlassHint: t.authOidcBreakGlassHint,
+        }}
+        onSubmitPassword={handleLoginPassword}
+        onSubmitCode={handleLoginCode}
+      />
     )
   }
 

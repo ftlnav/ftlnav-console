@@ -20,7 +20,7 @@ use crate::{
     adapter::call_v2,
     audit::utc_now,
     registry::Instance,
-    session::{SessionRecord, random_hex},
+    session::{SessionStore, random_hex},
 };
 use axum::{
     body::Body,
@@ -39,7 +39,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     task::{Context as TaskContext, Poll},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::sync::{Mutex, broadcast, mpsc};
 
@@ -661,7 +661,7 @@ async fn poll_instance_bundle(instance: &Instance) -> Value {
 /// authenticated, bounded SSE client stream.
 pub fn spawn_sse_session_task(
     manager: Arc<SseManager>,
-    sessions: Arc<Mutex<BTreeMap<String, SessionRecord>>>,
+    sessions: Arc<Mutex<SessionStore>>,
     session_token: String,
     session_id: String,
     instances: Vec<Instance>,
@@ -758,9 +758,8 @@ pub fn spawn_sse_session_task(
                 }
                 _ = keepalive_tick.tick() => {
                     let valid = {
-                        let map = sessions.lock().await;
-                        map.get(&session_token)
-                            .is_some_and(|rec| rec.expires_at > Instant::now())
+                        let mut store = sessions.lock().await;
+                        store.get_by_raw_token(&session_token).is_some()
                     };
                     if !valid {
                         break;
@@ -771,9 +770,8 @@ pub fn spawn_sse_session_task(
                 }
                 maybe_ev = fan_rx.recv() => {
                     let valid = {
-                        let map = sessions.lock().await;
-                        map.get(&session_token)
-                            .is_some_and(|rec| rec.expires_at > Instant::now())
+                        let mut store = sessions.lock().await;
+                        store.get_by_raw_token(&session_token).is_some()
                     };
                     if !valid {
                         break;
