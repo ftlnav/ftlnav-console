@@ -12,7 +12,7 @@ import {
   type RoutingMode,
 } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
-import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
+import { formatSecretCountdown, translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
 
 interface Props {
   instance: InstanceSummary
@@ -1481,6 +1481,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                       copyLabel={t.copy}
                       copiedLabel={t.copied}
                       warningNotice={t.deliveryBearerWarning}
+                      remainingLabel={sec => formatSecretCountdown(sec, t)}
                     />
 
                     {revealedUrl && (

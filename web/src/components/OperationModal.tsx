@@ -16,7 +16,9 @@ import {
   type OperationRecord,
 } from '../api/client.ts'
 import {
+  formatSecretCountdown,
   translateActionSlug,
+  translateDeliveryNotice,
   translatePlanSummary,
   translatePlanWarning,
   translateStatus,
@@ -459,7 +461,7 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
             {delivery && (
               <div className="delivery-box" data-testid="delivery-secret-box">
                 <Callout tone="info" title={t.deliveryTitle}>
-                  <p>{delivery.notice}</p>
+                  <p>{translateDeliveryNotice(delivery.notice, t)}</p>
                 </Callout>
                 {typeof delivery.content.url === 'string' && (
                   <SecretReveal
@@ -473,6 +475,7 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
                     copyLabel={t.copy}
                     copiedLabel={t.copied}
                     warningNotice={t.deliveryBearerWarning}
+                    remainingLabel={sec => formatSecretCountdown(sec, t)}
                   />
                 )}
                 {typeof delivery.content.invitation === 'string' && (
@@ -486,6 +489,7 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
                     hideLabel={t.deliveryHideClear}
                     copyLabel={t.copy}
                     copiedLabel={t.copied}
+                    remainingLabel={sec => formatSecretCountdown(sec, t)}
                   />
                 )}
                 {typeof delivery.content.yaml === 'string' && (
