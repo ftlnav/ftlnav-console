@@ -334,22 +334,164 @@ pub fn local_host(address: SocketAddr) -> Result<String> {
     Ok(address.to_string())
 }
 
-pub fn headers_ok(headers: &HeaderMap, authority: &str, method: &Method) -> bool {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    if host != Some(authority) {
-        return false;
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TrustedPublicOrigin {
+    /// Canonical HTTPS origin without trailing slash, e.g. `https://console-lax.outerrim.top`
+    pub origin: String,
+    /// Host authority (`host` or `host:port`), e.g. `console-lax.outerrim.top`
+    pub host_authority: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VerifiedOrigin {
+    LoopbackHttp,
+    TrustedHttps,
+}
+
+impl VerifiedOrigin {
+    pub fn is_https(self) -> bool {
+        self == Self::TrustedHttps
     }
-    if let Some(origin) = headers.get(header::ORIGIN) {
-        if origin.to_str().ok() != Some(format!("http://{authority}").as_str()) {
-            return false;
+}
+
+pub fn parse_trusted_public_origin(raw: &str) -> Result<TrustedPublicOrigin> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let Some(authority_raw) = trimmed.strip_prefix("https://") else {
+        anyhow::bail!("--trusted-public-origin must start with https://");
+    };
+    ensure!(
+        !authority_raw.is_empty()
+            && !authority_raw
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '?' | '#' | '@')),
+        "--trusted-public-origin must be an exact https://host[:port] origin without path or query"
+    );
+    let host_authority = if let Some(h) = authority_raw.strip_suffix(":443") {
+        h.to_ascii_lowercase()
+    } else {
+        authority_raw.to_ascii_lowercase()
+    };
+    ensure!(
+        !host_authority.is_empty()
+            && !host_authority.starts_with('.')
+            && !host_authority.ends_with('.')
+            && host_authority.bytes().any(|b| b.is_ascii_alphanumeric()),
+        "invalid host in --trusted-public-origin"
+    );
+    Ok(TrustedPublicOrigin {
+        origin: format!("https://{host_authority}"),
+        host_authority,
+    })
+}
+
+fn forwarded_is_https(headers: &HeaderMap) -> bool {
+    if let Some(xfp) = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        && let Some(first) = xfp.split(',').next()
+        && first.trim().eq_ignore_ascii_case("https")
+    {
+        return true;
+    }
+    if let Some(fwd) = headers.get("forwarded").and_then(|v| v.to_str().ok()) {
+        for part in fwd.split([',', ';']) {
+            let trimmed = part.trim().trim_matches('"');
+            if let Some(proto) = trimmed
+                .strip_prefix("proto=")
+                .or_else(|| trimmed.strip_prefix("PROTO="))
+                && proto.trim_matches('"').eq_ignore_ascii_case("https")
+            {
+                return true;
+            }
         }
-    } else if *method != Method::GET && *method != Method::HEAD {
-        return false;
     }
-    !(headers.contains_key("forwarded")
+    false
+}
+
+pub fn check_request_headers(
+    headers: &HeaderMap,
+    authority: &str,
+    trusted_public: Option<&TrustedPublicOrigin>,
+    method: &Method,
+) -> Option<VerifiedOrigin> {
+    let has_forwarded = headers.contains_key("forwarded")
         || headers.contains_key("x-forwarded-host")
         || headers.contains_key("x-forwarded-proto")
-        || headers.contains_key("x-forwarded-for"))
+        || headers.contains_key("x-forwarded-for");
+
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim);
+
+    // 1. Direct local loopback (always permitted as SSH-tunnel / local break-glass)
+    if !has_forwarded && host == Some(authority) {
+        if let Some(origin) = headers.get(header::ORIGIN) {
+            if origin.to_str().ok() != Some(format!("http://{authority}").as_str()) {
+                return None;
+            }
+        } else if *method != Method::GET && *method != Method::HEAD {
+            return None;
+        }
+        return Some(VerifiedOrigin::LoopbackHttp);
+    }
+
+    // 2. Opt-in local HTTPS reverse-proxy forwarding
+    let tp = trusted_public?;
+    if !forwarded_is_https(headers) {
+        return None;
+    }
+    let host_matches = if let Some(xfh) = headers
+        .get("x-forwarded-host")
+        .and_then(|v| v.to_str().ok())
+    {
+        let first_xfh = xfh.split(',').next().unwrap_or("").trim();
+        first_xfh.eq_ignore_ascii_case(&tp.host_authority)
+            && host.is_some_and(|h| h.eq_ignore_ascii_case(&tp.host_authority) || h == authority)
+    } else {
+        host.is_some_and(|h| h.eq_ignore_ascii_case(&tp.host_authority))
+    };
+    if !host_matches {
+        return None;
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let ok = origin
+            .to_str()
+            .ok()
+            .is_some_and(|o| o.trim_end_matches('/').eq_ignore_ascii_case(&tp.origin));
+        if !ok {
+            return None;
+        }
+    } else if *method != Method::GET && *method != Method::HEAD {
+        return None;
+    }
+    Some(VerifiedOrigin::TrustedHttps)
+}
+
+#[cfg(test)]
+pub fn headers_ok(headers: &HeaderMap, authority: &str, method: &Method) -> bool {
+    check_request_headers(headers, authority, None, method).is_some()
+}
+
+pub fn format_session_cookie(token: &str, max_age_secs: u64, is_https: bool) -> String {
+    if is_https {
+        format!(
+            "ftlnav_session={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={max_age_secs}"
+        )
+    } else {
+        format!("ftlnav_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age_secs}")
+    }
+}
+
+pub fn oidc_flow_cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .map(str::trim)
+        .find_map(|part| part.strip_prefix("ftlnav_oidc_flow="))
+        .filter(|part| part.len() == 64 && part.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 pub fn session_cookie(headers: &HeaderMap) -> Option<&str> {
@@ -425,5 +567,72 @@ mod tests {
         assert!(reopened.lookup(&headers).is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trusted_public_origin_requires_https_and_preserves_loopback_break_glass() {
+        assert!(parse_trusted_public_origin("http://console.outerrim.top").is_err());
+        assert!(parse_trusted_public_origin("https://console.outerrim.top/sub").is_err());
+        let tp = parse_trusted_public_origin("https://console-lax.outerrim.top:443/").unwrap();
+        assert_eq!(tp.origin, "https://console-lax.outerrim.top");
+        assert_eq!(tp.host_authority, "console-lax.outerrim.top");
+
+        // 1. Direct loopback still works when trusted_public is set
+        let mut loop_h = HeaderMap::new();
+        loop_h.insert(
+            header::HOST,
+            axum::http::HeaderValue::from_static("127.0.0.1:38089"),
+        );
+        assert_eq!(
+            check_request_headers(&loop_h, "127.0.0.1:38089", Some(&tp), &Method::GET),
+            Some(VerifiedOrigin::LoopbackHttp)
+        );
+
+        // 2. Reverse-proxy with X-Forwarded-Proto: http is strictly rejected
+        let mut plain_h = HeaderMap::new();
+        plain_h.insert(
+            header::HOST,
+            axum::http::HeaderValue::from_static("console-lax.outerrim.top"),
+        );
+        plain_h.insert(
+            "x-forwarded-proto",
+            axum::http::HeaderValue::from_static("http"),
+        );
+        assert_eq!(
+            check_request_headers(&plain_h, "127.0.0.1:38089", Some(&tp), &Method::GET),
+            None
+        );
+
+        // 3. Valid HTTPS reverse-proxy GET & POST
+        let mut https_h = HeaderMap::new();
+        https_h.insert(
+            header::HOST,
+            axum::http::HeaderValue::from_static("127.0.0.1:38089"),
+        );
+        https_h.insert(
+            "x-forwarded-host",
+            axum::http::HeaderValue::from_static("console-lax.outerrim.top"),
+        );
+        https_h.insert(
+            "x-forwarded-proto",
+            axum::http::HeaderValue::from_static("https"),
+        );
+        assert_eq!(
+            check_request_headers(&https_h, "127.0.0.1:38089", Some(&tp), &Method::GET),
+            Some(VerifiedOrigin::TrustedHttps)
+        );
+        // POST without Origin rejected
+        assert_eq!(
+            check_request_headers(&https_h, "127.0.0.1:38089", Some(&tp), &Method::POST),
+            None
+        );
+        https_h.insert(
+            header::ORIGIN,
+            axum::http::HeaderValue::from_static("https://console-lax.outerrim.top"),
+        );
+        assert_eq!(
+            check_request_headers(&https_h, "127.0.0.1:38089", Some(&tp), &Method::POST),
+            Some(VerifiedOrigin::TrustedHttps)
+        );
     }
 }

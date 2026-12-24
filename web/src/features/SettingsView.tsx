@@ -566,10 +566,19 @@ export function SettingsView({
                     configured: authInfo.oidc.configured,
                     providerName: authInfo.oidc.provider_name,
                     issuer: authInfo.oidc.issuer,
+                    clientId: authInfo.oidc.client_id,
+                    hasClientSecret: authInfo.oidc.has_client_secret,
+                    redirectUri: authInfo.oidc.redirect_uri,
+                    scopes: authInfo.oidc.scopes,
+                    allowedSubjects: authInfo.oidc.allowed_subjects,
+                    allowedUsers: authInfo.oidc.allowed_users,
+                    allowedRoles: authInfo.oidc.allowed_roles,
+                    readonlyRoles: authInfo.oidc.readonly_roles,
                     status: authInfo.oidc.status,
                     protocol: authInfo.oidc.protocol,
                     loginUrl: authInfo.oidc.login_url,
                     callbackUrl: authInfo.oidc.callback_url,
+                    trustedPublicOrigin: authInfo.oidc.trusted_public_origin,
                     breakGlassGuaranteed: authInfo.oidc.break_glass_guaranteed,
                   }
                 : {
@@ -600,12 +609,29 @@ export function SettingsView({
               oidcCardTitle: t.authOidcCardTitle,
               oidcStatusLabel: t.authOidcStatusLabel,
               oidcReservedBadge: t.authOidcReservedBadge,
+              oidcEnabledBadge: t.authOidcEnabledBadge,
               oidcProtocolLabel: t.authOidcProtocolLabel,
               oidcCallbackLabel: t.authOidcCallbackLabel,
               oidcConfigPathLabel: t.authOidcConfigPathLabel,
+              oidcTrustedOriginLabel: t.authOidcTrustedOriginLabel,
               oidcBreakGlassLabel: t.authOidcBreakGlassLabel,
               oidcBreakGlassValue: t.authOidcBreakGlassValue,
               oidcNotes: t.authOidcNotes,
+              oidcEnableLabel: t.authOidcEnableLabel,
+              oidcProviderNameLabel: t.authOidcProviderNameLabel,
+              oidcIssuerLabel: t.authOidcIssuerLabel,
+              oidcClientIdLabel: t.authOidcClientIdLabel,
+              oidcClientSecretLabel: t.authOidcClientSecretLabel,
+              oidcClientSecretSavedPlaceholder: t.authOidcClientSecretSavedPlaceholder,
+              oidcRedirectUriLabel: t.authOidcRedirectUriLabel,
+              oidcAllowedUsersLabel: t.authOidcAllowedUsersLabel,
+              oidcAllowedSubjectsLabel: t.authOidcAllowedSubjectsLabel,
+              oidcAllowedRolesLabel: t.authOidcAllowedRolesLabel,
+              oidcReadonlyRolesLabel: t.authOidcReadonlyRolesLabel,
+              oidcSaveBtn: t.authOidcSaveBtn,
+              oidcSavedSuccess: t.authOidcSavedSuccess,
+              oidcAllowlistRequiredError: t.authOidcAllowlistRequiredError,
+              oidcIssuerRequiredError: t.authOidcIssuerRequiredError,
               revokeOthersBtn: t.authRevokeOthersBtn,
               revokeOthersSuccess: t.authRevokeOthersSuccess,
             }}
@@ -629,6 +655,31 @@ export function SettingsView({
                         callback_url: '/api/v1/auth/oidc/callback',
                         break_glass_guaranteed: true,
                       },
+                    },
+              )
+            }}
+            onSaveOidcConfig={async payload => {
+              const res = await api.configureOidc({
+                enabled: payload.enabled,
+                provider_name: payload.providerName,
+                issuer: payload.issuer,
+                client_id: payload.clientId,
+                client_secret: payload.clientSecret,
+                clear_client_secret: payload.clearClientSecret,
+                redirect_uri: payload.redirectUri,
+                scopes: payload.scopes,
+                allowed_subjects: payload.allowedSubjects,
+                allowed_users: payload.allowedUsers,
+                allowed_roles: payload.allowedRoles,
+                readonly_roles: payload.readonlyRoles,
+              })
+              setAuthInfo(prev =>
+                prev
+                  ? { ...prev, oidc: res.oidc }
+                  : {
+                      users: [],
+                      config_path: 'auth.json',
+                      oidc: res.oidc,
                     },
               )
             }}

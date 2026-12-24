@@ -42,12 +42,19 @@ export interface AuthOidcStatus {
   configured: boolean
   provider_name: string
   issuer?: string | null
+  client_id?: string | null
+  has_client_secret?: boolean
   redirect_uri?: string | null
   scopes?: string[]
+  allowed_subjects?: string[]
+  allowed_users?: string[]
+  allowed_roles?: string[]
+  readonly_roles?: string[]
   status: string
   protocol?: string
   login_url?: string
   callback_url?: string
+  trusted_public_origin?: string | null
   break_glass_guaranteed?: boolean
 }
 
@@ -56,6 +63,8 @@ export interface AuthProvidersInfo {
   local_code_enabled: boolean
   session_persistence: boolean
   default_persistent_days: number
+  via_trusted_https?: boolean
+  trusted_public_origin?: string | null
   oidc: AuthOidcStatus
   console_version: string
 }
@@ -561,6 +570,24 @@ export const api = {
   }) =>
     request<{ user: LocalAuthUserSummary; users: LocalAuthUserSummary[] }>('/api/v1/auth/password', {
       method: 'POST',
+      body: payload,
+    }),
+  configureOidc: (payload: {
+    enabled: boolean
+    provider_name: string
+    issuer?: string
+    client_id?: string
+    client_secret?: string
+    clear_client_secret?: boolean
+    redirect_uri?: string
+    scopes: string[]
+    allowed_subjects: string[]
+    allowed_users: string[]
+    allowed_roles: string[]
+    readonly_roles: string[]
+  }) =>
+    request<{ oidc: AuthOidcStatus }>('/api/v1/auth/oidc', {
+      method: 'PUT',
       body: payload,
     }),
   getSession: (signal?: AbortSignal) =>
