@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { AuthSecurityPanel } from '@dashboard-collections/framework/auth'
 import { localeDetails, validTimeZone, type Locale } from '@dashboard-collections/framework/i18n'
 import { starterPacks, type AppearancePreset } from '@dashboard-collections/framework/theme'
 import type { StudioSelection } from '@dashboard-collections/framework/settings'
@@ -6,6 +7,7 @@ import { Download, RotateCcw, Upload } from 'lucide-react'
 import {
   api,
   ApiError,
+  type AuthUsersResponse,
   type ConsolePreferences,
   type InstanceSummary,
   type SessionInfo,
@@ -68,6 +70,41 @@ export function SettingsView({
   const [importPrefsJson, setImportPrefsJson] = useState('')
   const [zone, setZone] = useState(preferences.time_zone)
   const [feedback, setFeedback] = useState<{ kind: 'good' | 'danger'; text: string } | null>(null)
+  const [authInfo, setAuthInfo] = useState<AuthUsersResponse | null>(null)
+
+  useEffect(() => {
+    if (section !== 'session') return
+    const controller = new AbortController()
+    void api
+      .getAuthUsers(controller.signal)
+      .then(res => {
+        if (!controller.signal.aborted) setAuthInfo(res)
+      })
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [section])
+
+  const formatDuration = (secs: number): string => {
+    const s = Math.max(0, Math.floor(secs))
+    const days = Math.floor(s / 86400)
+    const hours = Math.floor((s % 86400) / 3600)
+    const mins = Math.floor((s % 3600) / 60)
+    if (locale === 'zh-CN') {
+      if (days > 0) return `${days} 天 ${hours} 小时`
+      if (hours > 0) return `${hours} 小时 ${mins} 分钟`
+      return `${mins} 分钟 ${s % 60} 秒`
+    }
+    if (days > 0) return `${days}d ${hours}h`
+    if (hours > 0) return `${hours}h ${mins}m`
+    return `${mins}m ${s % 60}s`
+  }
+
+  const authMethodText =
+    session.auth_method === 'password'
+      ? t.authMethodPassword
+      : session.auth_method === 'oidc'
+        ? t.authMethodOidc
+        : t.authMethodCode
 
   const zoneValid = validTimeZone(zone)
   const allSkins = [...BUILTIN_SKINS, ...preferences.custom_skins]
@@ -485,27 +522,121 @@ export function SettingsView({
       )}
 
       {section === 'session' && (
-        <div className="panel stack-form">
-          <h2>{t.settingsSessionSection}</h2>
-          <dl className="kv-list">
-            <div><dt>{t.consoleVersionLabel}</dt><dd><code>{session.console_version}</code></dd></div>
-            <div><dt>{t.actorLabel}</dt><dd><code>{session.actor_id}</code> ({session.role})</dd></div>
-            <div><dt>{t.writeAuthorizedLabel}</dt><dd>{session.can_write ? t.yes : t.no}</dd></div>
-            <div><dt>{t.sessionRemainingLabel}</dt><dd>{session.expires_in_secs}s</dd></div>
-          </dl>
-          <h3>{t.registeredInstancesHeading} ({instances.length})</h3>
-          <ul className="plain-list mono-list">
-            {instances.map(inst => (
-              <li key={inst.alias}>
-                <code>{inst.alias}</code> · {inst.product} · <code>{inst.instance_id}</code> · {stateBadgeLabel(inst.state, t)}
-              </li>
-            ))}
-          </ul>
-          <div className="inline-actions">
-            <button type="button" className="btn danger" onClick={onSignOut}>
-              {t.signOut}
-            </button>
+        <div className="stack-form">
+          <div className="panel stack-form">
+            <h2>{t.settingsSessionSection}</h2>
+            <dl className="kv-list">
+              <div><dt>{t.consoleVersionLabel}</dt><dd><code>{session.console_version}</code></dd></div>
+              <div><dt>{t.actorLabel}</dt><dd><code>{session.actor_id}</code> ({session.role})</dd></div>
+              <div><dt>{t.authMethodLabel}</dt><dd>{authMethodText}</dd></div>
+              <div>
+                <dt>{t.authSessionTypeLabel}</dt>
+                <dd>{session.persistent ? t.authSessionPersistent : t.authSessionEphemeral}</dd>
+              </div>
+              <div><dt>{t.writeAuthorizedLabel}</dt><dd>{session.can_write ? t.yes : t.no}</dd></div>
+              <div><dt>{t.sessionRemainingLabel}</dt><dd>{formatDuration(session.expires_in_secs)}</dd></div>
+              {typeof session.active_sessions === 'number' && (
+                <div><dt>{t.authActiveSessionsLabel}</dt><dd>{session.active_sessions}</dd></div>
+              )}
+            </dl>
+            <h3>{t.registeredInstancesHeading} ({instances.length})</h3>
+            <ul className="plain-list mono-list">
+              {instances.map(inst => (
+                <li key={inst.alias}>
+                  <code>{inst.alias}</code> · {inst.product} · <code>{inst.instance_id}</code> · {stateBadgeLabel(inst.state, t)}
+                </li>
+              ))}
+            </ul>
+            <div className="inline-actions">
+              <button type="button" className="btn danger" onClick={onSignOut}>
+                {t.signOut}
+              </button>
+            </div>
           </div>
+
+          <AuthSecurityPanel
+            canManage={session.can_write}
+            currentAuthMethod={session.auth_method}
+            currentUsername={session.username}
+            users={authInfo?.users ?? []}
+            oidc={
+              authInfo?.oidc
+                ? {
+                    enabled: authInfo.oidc.enabled,
+                    configured: authInfo.oidc.configured,
+                    providerName: authInfo.oidc.provider_name,
+                    issuer: authInfo.oidc.issuer,
+                    status: authInfo.oidc.status,
+                    protocol: authInfo.oidc.protocol,
+                    loginUrl: authInfo.oidc.login_url,
+                    callbackUrl: authInfo.oidc.callback_url,
+                    breakGlassGuaranteed: authInfo.oidc.break_glass_guaranteed,
+                  }
+                : {
+                    enabled: false,
+                    configured: false,
+                    providerName: 'Casdoor',
+                    status: 'reserved_not_configured',
+                    protocol: 'oidc_authorization_code_pkce',
+                    callbackUrl: '/api/v1/auth/oidc/callback',
+                    breakGlassGuaranteed: true,
+                  }
+            }
+            configPathHint={authInfo?.config_path}
+            labels={{
+              passwordCardTitle: t.authPasswordCardTitle,
+              passwordCardDesc: t.authPasswordCardDesc,
+              configuredUsersLabel: t.authConfiguredUsersLabel,
+              noUsersText: t.authNoUsersText,
+              usernameLabel: t.authUsernameLabel,
+              currentPasswordLabel: t.authCurrentPasswordLabel,
+              newPasswordLabel: t.authNewPasswordLabel,
+              confirmPasswordLabel: t.authConfirmPasswordLabel,
+              savePasswordBtn: t.authSavePasswordBtn,
+              savingLabel: t.loading,
+              passwordMismatchError: t.authPasswordMismatch,
+              passwordMinLenError: t.authPasswordMinLen,
+              passwordSavedSuccess: t.authPasswordSaved,
+              oidcCardTitle: t.authOidcCardTitle,
+              oidcStatusLabel: t.authOidcStatusLabel,
+              oidcReservedBadge: t.authOidcReservedBadge,
+              oidcProtocolLabel: t.authOidcProtocolLabel,
+              oidcCallbackLabel: t.authOidcCallbackLabel,
+              oidcConfigPathLabel: t.authOidcConfigPathLabel,
+              oidcBreakGlassLabel: t.authOidcBreakGlassLabel,
+              oidcBreakGlassValue: t.authOidcBreakGlassValue,
+              oidcNotes: t.authOidcNotes,
+              revokeOthersBtn: t.authRevokeOthersBtn,
+              revokeOthersSuccess: t.authRevokeOthersSuccess,
+            }}
+            onSavePassword={async ({ username, password, currentPassword }) => {
+              const res = await api.setLocalPassword({
+                username,
+                password,
+                current_password: currentPassword,
+              })
+              setAuthInfo(prev =>
+                prev
+                  ? { ...prev, users: res.users }
+                  : {
+                      users: res.users,
+                      config_path: 'auth.json',
+                      oidc: {
+                        enabled: false,
+                        configured: false,
+                        provider_name: 'Casdoor',
+                        status: 'reserved_not_configured',
+                        callback_url: '/api/v1/auth/oidc/callback',
+                        break_glass_guaranteed: true,
+                      },
+                    },
+              )
+            }}
+            onRevokeOtherSessions={async () => {
+              const res = await api.revokeOtherSessions()
+              return res.revoked_count
+            }}
+          />
         </div>
       )}
     </section>

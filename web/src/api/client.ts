@@ -26,11 +26,50 @@ export interface SessionInfo {
   authenticated: boolean
   session_id: string
   actor_id: string
+  username?: string | null
+  auth_method?: 'password' | 'login_code' | 'oidc' | string
+  persistent?: boolean
+  active_sessions?: number
   role: 'admin' | 'read_only'
   can_write: boolean
   csrf_token: string
   expires_in_secs: number
   console_version: string
+}
+
+export interface AuthOidcStatus {
+  enabled: boolean
+  configured: boolean
+  provider_name: string
+  issuer?: string | null
+  redirect_uri?: string | null
+  scopes?: string[]
+  status: string
+  protocol?: string
+  login_url?: string
+  callback_url?: string
+  break_glass_guaranteed?: boolean
+}
+
+export interface AuthProvidersInfo {
+  password_configured: boolean
+  local_code_enabled: boolean
+  session_persistence: boolean
+  default_persistent_days: number
+  oidc: AuthOidcStatus
+  console_version: string
+}
+
+export interface LocalAuthUserSummary {
+  username: string
+  role: string
+  updated_at: string
+}
+
+export interface AuthUsersResponse {
+  users: LocalAuthUserSummary[]
+  oidc: AuthOidcStatus
+  config_path: string
 }
 
 export interface GeoLocationPref {
@@ -510,11 +549,37 @@ async function request<T>(
 }
 
 export const api = {
+  getAuthProviders: (signal?: AbortSignal) =>
+    request<AuthProvidersInfo>('/api/v1/auth/providers', { signal, skipAuthCallback: true }),
+  getAuthUsers: (signal?: AbortSignal) =>
+    request<AuthUsersResponse>('/api/v1/auth/users', { signal }),
+  setLocalPassword: (payload: {
+    username: string
+    password: string
+    current_password?: string
+    role?: string
+  }) =>
+    request<{ user: LocalAuthUserSummary; users: LocalAuthUserSummary[] }>('/api/v1/auth/password', {
+      method: 'POST',
+      body: payload,
+    }),
   getSession: (signal?: AbortSignal) =>
     request<SessionInfo>('/api/v1/session', { signal, skipAuthCallback: true }),
-  login: (code: string) =>
-    request<SessionInfo>('/api/v1/session', { method: 'POST', body: { code }, skipAuthCallback: true }),
+  login: (code: string, rememberMe = false) =>
+    request<SessionInfo>('/api/v1/session', {
+      method: 'POST',
+      body: { code, remember_me: rememberMe },
+      skipAuthCallback: true,
+    }),
+  loginPassword: (username: string, password: string, rememberMe = true) =>
+    request<SessionInfo>('/api/v1/session', {
+      method: 'POST',
+      body: { username, password, remember_me: rememberMe },
+      skipAuthCallback: true,
+    }),
   logout: () => request<{ authenticated: boolean }>('/api/v1/session', { method: 'DELETE' }),
+  revokeOtherSessions: () =>
+    request<{ revoked_count: number }>('/api/v1/session/revoke-all', { method: 'POST', body: {} }),
 
   getPreferences: (signal?: AbortSignal) =>
     request<{ preferences: ConsolePreferences }>('/api/v1/preferences', { signal }),

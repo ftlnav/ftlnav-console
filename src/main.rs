@@ -2,6 +2,7 @@ mod adapter;
 mod appearance;
 mod assets;
 mod audit;
+mod auth;
 mod lifecycle;
 mod registry;
 mod session;
@@ -12,10 +13,12 @@ use crate::{
     appearance::{PreferenceStore, validate_skin},
     assets::{harden, serve_embedded},
     audit::{AuditEntry, AuditLog, utc_now},
+    auth::{AuthStore, parse_role},
     registry::{Instance, MAX_INSTANCES, parse_declared, resolve_console_state_dir},
     session::{
-        LoginState, Role, SESSION_LIFE, SessionRecord, csrf_ok, headers_ok, local_host,
-        lookup_session, random_hex, session_cookie,
+        LoginState, PERSISTENT_SESSION_DAYS, PERSISTENT_SESSION_LIFE, Role, SESSION_LIFE,
+        SHORT_PASSWORD_SESSION_LIFE, SessionRecord, SessionStore, csrf_ok, headers_ok, local_host,
+        now_unix_secs, random_hex, session_cookie,
     },
     sse::{
         MAX_CONN_QUEUE_BYTES, SseManager, conn_queue_capacity, create_bounded_stream,
@@ -31,7 +34,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -55,8 +58,8 @@ struct Options {
     /// Declare alias,hub|outpost,expected UUID[,absolute state directory]. Repeat per instance.
     #[arg(long = "instance", value_name = "ALIAS,PRODUCT,UUID[,STATE_DIR]")]
     instances: Vec<String>,
-    /// Private state directory for Console preferences and sanitized audit logs.
-    #[arg(long = "data-dir")]
+    /// Private state directory for Console preferences, local auth, sessions, and sanitized audit logs.
+    #[arg(long = "data-dir", global = true)]
     data_dir: Option<PathBuf>,
     /// Issue an additional read-only one-time login code alongside the admin code.
     #[arg(long = "enable-readonly-code")]
@@ -64,6 +67,42 @@ struct Options {
     /// Disable all write actions globally (read-only mode).
     #[arg(long = "read-only")]
     read_only: bool,
+    #[command(subcommand)]
+    command: Option<ConsoleCommand>,
+}
+
+#[derive(Subcommand)]
+enum ConsoleCommand {
+    /// Manage local operator credentials, persistent sessions, and OIDC reservation status.
+    Auth {
+        #[command(subcommand)]
+        action: AuthCliAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuthCliAction {
+    /// Create or update a local username/password credential (PBKDF2-HMAC-SHA256).
+    SetPassword {
+        #[arg(long)]
+        username: String,
+        #[arg(long, default_value = "admin")]
+        role: String,
+        /// Read password from stdin (first line) instead of failing when non-interactive.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// List configured local operator accounts (usernames and roles only).
+    ListUsers,
+    /// Remove a local operator account.
+    RemoveUser {
+        #[arg(long)]
+        username: String,
+    },
+    /// Inspect reserved OIDC (Casdoor) provider metadata and callback endpoints.
+    OidcStatus,
+    /// Revoke all persisted Console browser sessions immediately.
+    RevokeSessions,
 }
 
 #[derive(Clone)]
@@ -83,7 +122,8 @@ struct Shared {
     authority: String,
     read_only_global: bool,
     login: Arc<Mutex<LoginState>>,
-    sessions: Arc<Mutex<BTreeMap<String, SessionRecord>>>,
+    auth: Arc<Mutex<AuthStore>>,
+    sessions: Arc<Mutex<SessionStore>>,
     preferences: Arc<Mutex<PreferenceStore>>,
     audit: Arc<Mutex<AuditLog>>,
     local_plans: Arc<Mutex<BTreeMap<String, LocalPlan>>>,
@@ -171,7 +211,7 @@ async fn require_session(
         ));
     }
     let mut sessions = state.sessions.lock().await;
-    let Some(record) = lookup_session(&mut sessions, headers) else {
+    let Some((record, _)) = sessions.lookup(headers) else {
         return Err(json_err(
             StatusCode::UNAUTHORIZED,
             req_id,
@@ -254,12 +294,179 @@ async fn static_handler(State(state): State<Shared>, headers: HeaderMap, uri: Ur
     )
 }
 
-// --- Session endpoints ---
+// --- Auth & Session endpoints ---
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LoginBody {
-    code: String,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    remember_me: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetPasswordBody {
+    username: String,
+    password: String,
+    #[serde(default)]
+    current_password: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
+}
+
+async fn auth_providers(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if !headers_ok(&headers, &state.authority, &Method::GET) {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_origin",
+            "request Host or Origin does not match local loopback origin",
+        );
+    }
+    let mut auth = state.auth.lock().await;
+    let password_configured = auth.has_users();
+    let oidc = auth.oidc_public_status();
+    json_ok(
+        &req_id,
+        json!({
+            "password_configured": password_configured,
+            "local_code_enabled": true,
+            "session_persistence": true,
+            "default_persistent_days": PERSISTENT_SESSION_DAYS,
+            "oidc": oidc,
+            "console_version": env!("CARGO_PKG_VERSION"),
+        }),
+    )
+}
+
+async fn auth_users_list(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if let Err(resp) = require_session(&state, &headers, &Method::GET, false, false, &req_id).await
+    {
+        return resp;
+    }
+    let mut auth = state.auth.lock().await;
+    let users = auth.list_users();
+    let oidc = auth.oidc_public_status();
+    let config_path = auth.path().display().to_string();
+    json_ok(
+        &req_id,
+        json!({
+            "users": users,
+            "oidc": oidc,
+            "config_path": config_path,
+        }),
+    )
+}
+
+async fn auth_set_password(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<SetPasswordBody>,
+) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let role = match body.role.as_deref() {
+        Some(raw) => match parse_role(raw) {
+            Ok(r) => r,
+            Err(err) => {
+                return json_err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &req_id,
+                    "validation_failed",
+                    &err.to_string(),
+                );
+            }
+        },
+        None => Role::Admin,
+    };
+    let mut auth = state.auth.lock().await;
+    let existing_users = auth.list_users();
+    let target_norm = body.username.trim().to_ascii_lowercase();
+    let target_exists = existing_users.iter().any(|u| u.username == target_norm);
+    // Require current_password when modifying an existing account from a password session;
+    // one-time break-glass code sessions may bootstrap or recover local credentials directly.
+    if target_exists && rec.auth_method == "password" {
+        let Some(cur) = body.current_password.as_deref() else {
+            return json_err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &req_id,
+                "current_password_required",
+                "current password is required to update an existing local account",
+            );
+        };
+        if !auth.verify_user_password_direct(&target_norm, cur) {
+            return json_err(
+                StatusCode::UNAUTHORIZED,
+                &req_id,
+                "invalid_credentials",
+                "current password did not match",
+            );
+        }
+    }
+    match auth.set_user_password(&body.username, &body.password, role) {
+        Ok(user) => {
+            let users = auth.list_users();
+            drop(auth);
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: rec.actor_id,
+                alias: "_console".into(),
+                instance_id: "console".into(),
+                action: "auth.set_password".into(),
+                plan_id: None,
+                operation_id: None,
+                revision_before: None,
+                revision_after: None,
+                outcome: format!("ok:{}", user.username),
+                error_code: None,
+            });
+            json_ok(&req_id, json!({ "user": user, "users": users }))
+        }
+        Err(err) => json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            &err.to_string(),
+        ),
+    }
+}
+
+async fn auth_oidc_reserved(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    if !headers_ok(&headers, &state.authority, &Method::GET) {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_origin",
+            "request Host or Origin does not match local loopback origin",
+        );
+    }
+    let oidc = state.auth.lock().await.oidc_public_status();
+    harden(
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({
+                "request_id": req_id,
+                "error": "oidc_not_enabled",
+                "message": "OIDC / Casdoor SSO interface is reserved and not yet enabled; use local username+password or one-time break-glass code",
+                "oidc": oidc,
+            })),
+        )
+            .into_response(),
+        false,
+    )
 }
 
 async fn session_login(
@@ -276,10 +483,45 @@ async fn session_login(
             "exact loopback Origin header required",
         );
     }
-    let role = {
+
+    let (role, auth_method, username): (Role, &'static str, Option<String>) = if let (
+        Some(user),
+        Some(pass),
+    ) =
+        (body.username.as_deref(), body.password.as_deref())
+    {
+        let mut auth = state.auth.lock().await;
+        if !auth.has_users() {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                &req_id,
+                "password_not_configured",
+                "no local username/password configured yet; sign in with the one-time code or run `ftlnav-console auth set-password`",
+            );
+        }
+        match auth.verify_login(user, pass, Instant::now()) {
+            Ok((norm_user, role)) => (role, "password", Some(norm_user)),
+            Err("rate_limited") => {
+                return json_err(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    &req_id,
+                    "rate_limited",
+                    "too many failed login attempts; wait before retrying",
+                );
+            }
+            Err(_) => {
+                return json_err(
+                    StatusCode::UNAUTHORIZED,
+                    &req_id,
+                    "invalid_credentials",
+                    "invalid username or password",
+                );
+            }
+        }
+    } else if let Some(code) = body.code.as_deref() {
         let mut login = state.login.lock().await;
-        match login.verify(&body.code, Instant::now()) {
-            Ok(role) => role,
+        match login.verify(code, Instant::now()) {
+            Ok(role) => (role, "login_code", None),
             Err("rate_limited") => {
                 return json_err(
                     StatusCode::TOO_MANY_REQUESTS,
@@ -297,7 +539,15 @@ async fn session_login(
                 );
             }
         }
+    } else {
+        return json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "invalid_request",
+            "supply either {username, password} or {code}",
+        );
     };
+
     let effective_role = if state.read_only_global {
         Role::ReadOnly
     } else {
@@ -319,30 +569,47 @@ async fn session_login(
             "randomness unavailable",
         );
     };
-    let session_id = format!("sess_{}", &token[..16]);
-    let actor_id = if effective_role.can_write() {
-        "local-admin".to_owned()
+    let persistent = body.remember_me.unwrap_or(auth_method == "password");
+    let life = if persistent {
+        PERSISTENT_SESSION_LIFE
+    } else if auth_method == "password" {
+        SHORT_PASSWORD_SESSION_LIFE
     } else {
-        "local-viewer".to_owned()
+        SESSION_LIFE
+    };
+    let now_unix = now_unix_secs();
+    let session_id = format!("sess_{}", &token[..16]);
+    let actor_id = match &username {
+        Some(u) => format!("local-user:{u}"),
+        None if effective_role.can_write() => "local-admin".to_owned(),
+        None => "local-viewer".to_owned(),
     };
     let rec = SessionRecord {
         session_id: session_id.clone(),
         actor_id: actor_id.clone(),
+        username: username.clone(),
+        auth_method: auth_method.to_owned(),
         role: effective_role,
         csrf_token: csrf_token.clone(),
-        expires_at: Instant::now() + SESSION_LIFE,
+        persistent,
+        created_at_unix: now_unix,
+        last_seen_unix: now_unix,
+        expires_at_unix: now_unix.saturating_add(life.as_secs()),
     };
-    state.sessions.lock().await.insert(token.clone(), rec);
+    state.sessions.lock().await.insert(&token, rec);
     let mut response = json_ok(
         &req_id,
         json!({
             "authenticated": true,
             "session_id": session_id,
             "actor_id": actor_id,
+            "username": username,
+            "auth_method": auth_method,
+            "persistent": persistent,
             "role": effective_role.as_str(),
             "can_write": effective_role.can_write(),
             "csrf_token": csrf_token,
-            "expires_in_secs": SESSION_LIFE.as_secs(),
+            "expires_in_secs": life.as_secs(),
             "console_version": env!("CARGO_PKG_VERSION"),
         }),
     );
@@ -350,7 +617,7 @@ async fn session_login(
         header::SET_COOKIE,
         HeaderValue::from_str(&format!(
             "ftlnav_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
-            SESSION_LIFE.as_secs()
+            life.as_secs()
         ))
         .unwrap(),
     );
@@ -368,7 +635,7 @@ async fn session_get(State(state): State<Shared>, headers: HeaderMap) -> Respons
         );
     }
     let mut sessions = state.sessions.lock().await;
-    let Some(rec) = lookup_session(&mut sessions, &headers) else {
+    let Some((rec, cookie_refreshed)) = sessions.lookup(&headers) else {
         return json_ok(
             &req_id,
             json!({
@@ -377,24 +644,35 @@ async fn session_get(State(state): State<Shared>, headers: HeaderMap) -> Respons
             }),
         );
     };
+    let active_sessions = sessions.active_count();
     drop(sessions);
-    let remaining = rec
-        .expires_at
-        .saturating_duration_since(Instant::now())
-        .as_secs();
-    json_ok(
+    let remaining = rec.remaining_secs(now_unix_secs());
+    let mut response = json_ok(
         &req_id,
         json!({
             "authenticated": true,
             "session_id": rec.session_id,
             "actor_id": rec.actor_id,
+            "username": rec.username,
+            "auth_method": rec.auth_method,
+            "persistent": rec.persistent,
+            "active_sessions": active_sessions,
             "role": rec.role.as_str(),
             "can_write": !state.read_only_global && rec.role.can_write(),
             "csrf_token": rec.csrf_token,
             "expires_in_secs": remaining,
             "console_version": env!("CARGO_PKG_VERSION"),
         }),
-    )
+    );
+    if cookie_refreshed
+        && let Some(raw_token) = session_cookie(&headers)
+        && let Ok(val) = HeaderValue::from_str(&format!(
+            "ftlnav_session={raw_token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={remaining}"
+        ))
+    {
+        response.headers_mut().insert(header::SET_COOKIE, val);
+    }
+    response
 }
 
 async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Response {
@@ -409,7 +687,7 @@ async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Resp
     }
     if let Some(token) = session_cookie(&headers) {
         let mut sessions = state.sessions.lock().await;
-        if let Some(existing) = sessions.get(token)
+        if let Some(existing) = sessions.get_by_raw_token(token)
             && !csrf_ok(&headers, &existing.csrf_token)
         {
             return json_err(
@@ -419,7 +697,7 @@ async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Resp
                 "valid CSRF token required to terminate session",
             );
         }
-        if let Some(removed) = sessions.remove(token) {
+        if let Some(removed) = sessions.remove_by_raw_token(token) {
             state.sse.revoke_session(&removed.session_id);
         }
     }
@@ -429,6 +707,38 @@ async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Resp
         HeaderValue::from_static("ftlnav_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
     );
     response
+}
+
+async fn session_revoke_others(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    let rec = match require_session(&state, &headers, &Method::POST, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let revoked_ids = state
+        .sessions
+        .lock()
+        .await
+        .revoke_all_except(Some(&rec.session_id));
+    let count = revoked_ids.len();
+    for sid in revoked_ids {
+        state.sse.revoke_session(&sid);
+    }
+    state.audit.lock().await.record(AuditEntry {
+        timestamp: utc_now(),
+        request_id: req_id.clone(),
+        actor_id: rec.actor_id,
+        alias: "_console".into(),
+        instance_id: "console".into(),
+        action: "session.revoke_others".into(),
+        plan_id: None,
+        operation_id: None,
+        revision_before: None,
+        revision_after: None,
+        outcome: format!("revoked:{count}"),
+        error_code: None,
+    });
+    json_ok(&req_id, json!({ "revoked_count": count }))
 }
 
 // --- Preferences & Skins ---
@@ -1974,10 +2284,16 @@ async fn origin_guard(State(state): State<Shared>, req: Request, next: Next) -> 
 fn build_router(shared: Shared) -> Router {
     let guard_state = shared.clone();
     Router::new()
+        .route("/api/v1/auth/providers", get(auth_providers))
+        .route("/api/v1/auth/users", get(auth_users_list))
+        .route("/api/v1/auth/password", post(auth_set_password))
+        .route("/api/v1/auth/oidc/login", get(auth_oidc_reserved))
+        .route("/api/v1/auth/oidc/callback", get(auth_oidc_reserved))
         .route(
             "/api/v1/session",
             post(session_login).get(session_get).delete(session_logout),
         )
+        .route("/api/v1/session/revoke-all", post(session_revoke_others))
         .route(
             "/api/v1/preferences",
             get(preferences_get).put(preferences_put),
@@ -2124,9 +2440,69 @@ fn build_router(shared: Shared) -> Router {
         .with_state(shared)
 }
 
+fn handle_auth_cli(state_dir: &std::path::Path, action: AuthCliAction) -> Result<()> {
+    match action {
+        AuthCliAction::SetPassword {
+            username,
+            role,
+            password_stdin,
+        } => {
+            ensure!(
+                password_stdin,
+                "pass --password-stdin and pipe the password via stdin so it never appears in argv or shell history"
+            );
+            let mut line = String::new();
+            std::io::stdin()
+                .read_line(&mut line)
+                .context("read password from stdin")?;
+            let password = line.trim_end_matches(['\r', '\n']);
+            let parsed_role = parse_role(&role)?;
+            let mut store = AuthStore::open(state_dir);
+            let summary = store.set_user_password(&username, password, parsed_role)?;
+            println!(
+                "Updated local operator account '{}' (role={}, file={})",
+                summary.username,
+                summary.role,
+                store.path().display()
+            );
+            Ok(())
+        }
+        AuthCliAction::ListUsers => {
+            let mut store = AuthStore::open(state_dir);
+            let users = store.list_users();
+            println!("{}", serde_json::to_string_pretty(&users)?);
+            Ok(())
+        }
+        AuthCliAction::RemoveUser { username } => {
+            let mut store = AuthStore::open(state_dir);
+            let removed = store.remove_user(&username)?;
+            println!("removed={removed}");
+            Ok(())
+        }
+        AuthCliAction::OidcStatus => {
+            let mut store = AuthStore::open(state_dir);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&store.oidc_public_status())?
+            );
+            Ok(())
+        }
+        AuthCliAction::RevokeSessions => {
+            let mut store = SessionStore::open(state_dir);
+            let revoked = store.revoke_all_except(None);
+            println!("revoked_sessions={}", revoked.len());
+            Ok(())
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let options = Options::parse();
+    let state_dir = resolve_console_state_dir(options.data_dir)?;
+    if let Some(ConsoleCommand::Auth { action }) = options.command {
+        return handle_auth_cli(&state_dir, action);
+    }
     let authority = local_host(options.listen)?;
     ensure!(
         options.instances.len() <= MAX_INSTANCES,
@@ -2140,13 +2516,14 @@ async fn main() -> Result<()> {
             "duplicate alias"
         );
     }
-    let state_dir = resolve_console_state_dir(options.data_dir)?;
     let admin_code = random_hex(32)?;
     let readonly_code = if options.enable_readonly_code {
         Some(random_hex(32)?)
     } else {
         None
     };
+    let mut auth_store = AuthStore::open(&state_dir);
+    let has_local_users = auth_store.has_users();
     let shared = Shared {
         instances,
         authority,
@@ -2155,7 +2532,8 @@ async fn main() -> Result<()> {
             admin_code.clone(),
             readonly_code.clone(),
         ))),
-        sessions: Arc::new(Mutex::new(BTreeMap::new())),
+        auth: Arc::new(Mutex::new(auth_store)),
+        sessions: Arc::new(Mutex::new(SessionStore::open(&state_dir))),
         preferences: Arc::new(Mutex::new(PreferenceStore::open(&state_dir))),
         audit: Arc::new(Mutex::new(AuditLog::open(&state_dir))),
         local_plans: Arc::new(Mutex::new(BTreeMap::new())),
@@ -2166,6 +2544,9 @@ async fn main() -> Result<()> {
         .await
         .context("bind local Console")?;
     eprintln!("FTL Nav Console at http://{}", listener.local_addr()?);
+    if has_local_users {
+        eprintln!("Local username+password auth enabled (persistent sessions active).");
+    }
     eprintln!("One-time login code (valid 10 minutes): {admin_code}");
     if let Some(ro) = readonly_code {
         eprintln!("One-time read-only login code (valid 10 minutes): {ro}");
@@ -2446,7 +2827,8 @@ mod tests {
             authority: "127.0.0.1:38084".into(),
             read_only_global: false,
             instances,
-            sessions: Arc::new(Mutex::new(BTreeMap::new())),
+            sessions: Arc::new(Mutex::new(SessionStore::in_memory())),
+            auth: Arc::new(Mutex::new(AuthStore::open(&dir))),
             login: Arc::new(Mutex::new(LoginState::new("code123".into(), None))),
             local_plans: Arc::new(Mutex::new(BTreeMap::new())),
             preferences: Arc::new(Mutex::new(PreferenceStore::open(&dir))),
@@ -2455,14 +2837,20 @@ mod tests {
         };
         let session_id = random_hex(32).unwrap();
         let csrf = random_hex(32).unwrap();
+        let now_u = now_unix_secs();
         shared.sessions.lock().await.insert(
-            session_id.clone(),
+            &session_id,
             SessionRecord {
                 session_id: session_id.clone(),
                 actor_id: "test-owner".into(),
+                username: None,
+                auth_method: "login_code".into(),
                 role: Role::Admin,
                 csrf_token: csrf.clone(),
-                expires_at: Instant::now() + SESSION_LIFE,
+                persistent: false,
+                created_at_unix: now_u,
+                last_seen_unix: now_u,
+                expires_at_unix: now_u + SESSION_LIFE.as_secs(),
             },
         );
         // 1. Hub alias rejected with 400 unsupported_product
