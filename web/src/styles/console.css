@@ -749,6 +749,11 @@
     flex-wrap: wrap;
     gap: 5px;
   }
+  .dc-secret-value {
+    white-space: normal;
+    word-break: break-all;
+    line-height: 1.45;
+  }
   .muted-text { color: var(--dc-muted); margin: 0; font-size: 0.8rem; }
   .code-block {
     margin: 0;

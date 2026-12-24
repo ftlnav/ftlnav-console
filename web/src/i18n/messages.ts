@@ -707,7 +707,7 @@ const zhCN: Record<keyof typeof en, string> = {
   revealDelivery: '获取一次性受保护交付',
   deliveryTitle: '受保护一次性交付',
   deliveryCleared: '敏感视图已清除。存储摘要不可逆，如需新链接请显式执行轮换或导出操作。',
-  deliveryQrNotice: '二维码由浏览器本地生成（绝不发送至外部服务）。此为标准订阅链接二维码，不是 Native Client Pairing 登录码。',
+  deliveryQrNotice: '二维码由浏览器本地生成（绝不发送至外部服务）。此为标准订阅链接二维码，不是原生客户端配对登录码。',
   deliveryYamlNotice: '静态 YAML 不会自动刷新且包含代理凭据，请妥善保密传递。',
   impactSummary: '计划变更摘要',
   affectedObjects: '影响对象',
@@ -1623,4 +1623,27 @@ export function translatePlanWarning(raw: string, t: ConsoleMessages): string {
       '备份文件已脱敏排除 TLS 私钥与联邦密钥；恢复操作按安全边界保留在原生受控 CLI 执行。',
   }
   return mapZh[raw] ?? raw
+}
+
+export function translateDeliveryNotice(raw: string, t: ConsoleMessages): string {
+  if (t.close !== '关闭' || !raw) return raw
+  const mapZh: Record<string, string> = {
+    'Protected subscription link. Stored encrypted in Hub managed vault; authorized repeat reveal is available.':
+      '受保护订阅链接（已加密存入 Hub 托管库，后续也可在交付中心安全重复查看或扫码）。',
+    'One-time protected subscription link. Save now; stored digest is irreversible.':
+      '一次性受保护订阅链接（当前为仅存摘要模式，关闭后无法再次明文查看，请立即复制保存）。',
+    'Rotated subscription URL (sealed in Hub managed vault). Previous link is invalid; proxy credentials unchanged.':
+      '订阅下载链接已轮换并加密存入 Hub 托管库。旧链接已失效；节点代理连接凭据保持不变。',
+    'Rotated one-time subscription URL. Previous link is invalid; proxy credentials unchanged.':
+      '订阅下载链接已轮换（一次性展示，请立即保存）。旧链接已失效；节点代理连接凭据保持不变。',
+    'One-time static YAML snapshot. Static files do not auto-refresh and include proxy credentials.':
+      '一次性静态 YAML 配置快照。静态文件不会自动刷新且包含代理连接凭据，请妥善保密保管。',
+    'One-time federation invitation token. Transfer confidentially to the target Outpost.':
+      '一次性联邦配对邀请令牌。请通过安全方式传递至目标 Outpost 完成加入。',
+  }
+  return mapZh[raw] ?? raw
+}
+
+export function formatSecretCountdown(seconds: number, t: ConsoleMessages): string {
+  return t.close === '关闭' ? `${seconds} 秒后自动隐藏` : `Auto-clears in ${seconds}s`
 }
