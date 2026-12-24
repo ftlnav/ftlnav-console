@@ -367,6 +367,68 @@ export interface DeliveryRevealTicket {
   yaml_included?: boolean
 }
 
+export interface ResolvedGeoInfo {
+  country_code: string
+  country_name: string
+  city?: string | null
+  lat: number
+  lon: number
+  time_zone?: string | null
+  source: string
+}
+
+export interface ObservedClientOrigin {
+  region_key: string
+  label: string
+  country_code: string
+  country_name: string
+  city?: string | null
+  lat: number
+  lon: number
+  time_zone?: string | null
+  source: string
+  endpoint_id: string
+  protocol: string
+  authorization_id?: string | null
+  outpost_instance_id?: string
+  outpost_name?: string
+  device_id?: string
+  device_name?: string
+  user_name?: string
+  active_connections: number
+  last_seen_ts: number
+}
+
+export interface OutpostDirectoryEntry {
+  outpost_instance_id: string
+  pair_id: string
+  name: string
+  status: string
+  advertise_host?: string | null
+  geo?: ResolvedGeoInfo | null
+}
+
+export interface KnownDeviceSummary {
+  device_id: string
+  device_name: string
+  user_id: string
+  user_name: string
+  enabled: boolean
+}
+
+export interface DeviceOutpostLinkRow {
+  device_id: string
+  device_name: string
+  user_id: string
+  user_name: string
+  outpost_instance_id: string
+  pair_id: string
+  upload_bps: number
+  download_bps: number
+  upload_bytes_24h: number
+  download_bytes_24h: number
+}
+
 export interface TelemetryBreakdownRow {
   endpoint_id?: string
   outpost_instance_id?: string
@@ -412,7 +474,13 @@ export interface TelemetrySnapshot {
   by_authorization?: TelemetryBreakdownRow[]
   by_user?: TelemetryBreakdownRow[]
   by_device?: TelemetryBreakdownRow[]
+  by_device_outpost?: DeviceOutpostLinkRow[]
   by_subscription?: TelemetryBreakdownRow[]
+  known_devices?: KnownDeviceSummary[]
+  outpost_directory?: OutpostDirectoryEntry[]
+  outpost_geo?: ResolvedGeoInfo | null
+  client_origins?: ObservedClientOrigin[]
+  online_by_auth?: LiveFlowAuthOnline[]
   unattributed_bytes_24h?: TelemetryWindowTotals
   federation_push?: Array<{
     pair_id: string

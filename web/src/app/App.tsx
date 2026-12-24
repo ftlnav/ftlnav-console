@@ -48,8 +48,8 @@ import {
 const DEFAULT_PREFS: ConsolePreferences = {
   schema_version: 1,
   locale: 'zh-CN',
-  skin: 'classic',
-  theme_id: 'graphite',
+  skin: 'command-deck',
+  theme_id: 'slate-blue',
   theme_version: 1,
   mode: 'dark',
   density: 'comfortable',
@@ -252,14 +252,17 @@ export function App() {
     try {
       const [prefRes, instRes] = await Promise.all([api.getPreferences(), api.getInstances()])
       if (gen !== registryGenRef.current) return
+      const orderedInstances = [...instRes.instances].sort(
+        (a, b) => (a.product === 'hub' ? 0 : 1) - (b.product === 'hub' ? 0 : 1) || a.alias.localeCompare(b.alias),
+      )
       setPreferences(prefRes.preferences)
       rememberPresentation(prefRes.preferences)
       setDeploymentMode(instRes.deployment_mode)
-      setInstances(instRes.instances)
+      setInstances(orderedInstances)
       setRegistrationHint(instRes.registration_cli_hint)
       setActiveAlias(prev => {
-        if (prev && instRes.instances.some(i => i.alias === prev)) return prev
-        return instRes.instances[0]?.alias ?? ''
+        if (prev && orderedInstances.some(i => i.alias === prev)) return prev
+        return orderedInstances[0]?.alias ?? ''
       })
       setLastSuccessMs(Date.now())
       setStale(false)
@@ -281,34 +284,44 @@ export function App() {
   )
 
   const navItems: NavItem[] = useMemo(() => {
-    const list: NavItem[] = [{ id: 'overview', label: t.navOverview, group: 'core' }]
+    const isZh = uiLocale === 'zh-CN'
+    const list: NavItem[] = [{ id: 'overview', label: t.navOverview, group: 'observability' }]
     if (activeInstance) {
-      list.push(
-        { id: 'telemetry', label: t.navTelemetry, group: 'core' },
-        { id: 'federation', label: t.navFederation, group: 'core' },
-      )
-      if (activeInstance.product === 'hub') {
-        list.push(
-          { id: 'devices', label: t.navDevices, group: 'hub' },
-          { id: 'routing', label: t.navRouting, group: 'hub' },
-        )
-      }
-      if (activeInstance.product === 'outpost' || deploymentMode === 'combined') {
-        list.push({
-          id: 'endpoints',
-          label: t.navEndpoints,
-          group: activeInstance.product === 'hub' ? 'hub' : 'outpost',
-        })
-      }
+      list.push({ id: 'telemetry', label: t.navTelemetry, group: 'observability' })
       // Outpost Live Proxy Flows ONLY in Outpost workspace (NEVER in Hub-Only or Hub workspace!)
       if (activeInstance.product === 'outpost') {
-        list.push({ id: 'live-flows', label: t.navLiveFlows, group: 'outpost' })
+        list.push({
+          id: 'live-flows',
+          label: isZh ? '实时代理连接' : 'Live Connections',
+          group: 'observability',
+        })
+      }
+      if (activeInstance.product === 'hub') {
+        list.push(
+          { id: 'devices', label: t.navDevices, group: 'access' },
+          { id: 'routing', label: t.navRouting, group: 'access' },
+        )
+      }
+      list.push({ id: 'federation', label: t.navFederation, group: 'network' })
+      if (activeInstance.product === 'outpost' || deploymentMode === 'combined' || activeInstance.product === 'hub') {
+        list.push({
+          id: 'endpoints',
+          label:
+            activeInstance.product === 'hub'
+              ? isZh
+                ? '授权节点目录'
+                : 'Authorized Nodes'
+              : isZh
+                ? '本机代理端点'
+                : 'Local Endpoints',
+          group: 'network',
+        })
       }
       list.push({ id: 'operations', label: t.navOperations, group: 'system' })
     }
     list.push({ id: 'settings', label: t.navSettings, group: 'system' })
     return list
-  }, [activeInstance, deploymentMode, t])
+  }, [activeInstance, deploymentMode, uiLocale, t])
 
   // Auto-exit Outpost-only live-flows tab if operator switches to a Hub instance
   useEffect(() => {
@@ -832,10 +845,7 @@ export function App() {
         }}
         onSelectTab={setActiveTab}
         onQuickLocale={loc => void savePreferences({ ...preferences, locale: loc })}
-        onQuickSkin={skinId => {
-          setPreviewSkin(null)
-          void savePreferences({ ...preferences, skin: skinId })
-        }}
+        onInspectOutpostFlows={alias => setInspectFlowsAlias(alias)}
         onRefresh={() => {
           void loadRegistry()
           setRefreshTick(v => v + 1)

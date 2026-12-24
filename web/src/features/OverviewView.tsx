@@ -6,7 +6,7 @@ import {
   type StatusValue,
 } from '@dashboard-collections/framework'
 import { formatUnitValue } from '@dashboard-collections/framework/charts'
-import { GraphView, type GraphEdge, type GraphNode } from '@dashboard-collections/framework/graph'
+import { GraphView, type GraphEdge, type GraphGroup, type GraphNode } from '@dashboard-collections/framework/graph'
 import { HudFrame, SegmentedGauge, SignalPulse, TechGridBackdrop, TelemetryReadout } from '@dashboard-collections/framework/hud'
 import {
   AlertList,
@@ -19,7 +19,7 @@ import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framewo
 import { DetailGrid, KeyValueList, MetricCard } from '@dashboard-collections/framework/table'
 import type { AppearancePreset } from '@dashboard-collections/framework/theme'
 import type { Locale } from '@dashboard-collections/framework/i18n'
-import { Radio, RotateCcw, Sliders } from 'lucide-react'
+import { RotateCcw, Sliders } from 'lucide-react'
 import type { InstanceSummary, SkinManifest, TelemetrySnapshot } from '../api/client.ts'
 import { translateStatus, translateWidgetId, type ConsoleMessages } from '../i18n/messages.ts'
 import { instanceSemanticStatus, stateBadgeLabel, type NavTab } from '../components/ShellLayout.tsx'
@@ -113,8 +113,6 @@ function toStatusValue(raw: string): StatusValue {
 
 export function OverviewView({
   instance,
-  allInstances = [],
-  onSelectInstance,
   deploymentMode,
   statusData,
   snapshotData,
@@ -137,11 +135,11 @@ export function OverviewView({
   hiddenWidgets,
   t,
   onNavigate,
-  onInspectOutpostFlows,
   onUpdateWidgets,
 }: Props) {
   const [editingGrid, setEditingGrid] = useState(false)
   const [graphPlane, setGraphPlane] = useState<'control' | 'data'>('data')
+  const [clientFilter, setClientFilter] = useState<'active' | 'all'>('all')
   const [ackedAlerts, setAckedAlerts] = useState<Set<string>>(() => new Set())
   const [surfaceProfile, setSurfaceProfile] = useState<'portrait' | 'landscape'>(() =>
     typeof window !== 'undefined' && (window.innerWidth < 960 || window.innerWidth / Math.max(window.innerHeight, 1) < 0.92)
@@ -274,37 +272,67 @@ export function OverviewView({
     return list
   }, [instance, statusData, healthRaw, certificates, pairs, telemetrySnapshot, sseAlerts, observedAt, locale, t, onNavigate])
 
-  // Control Plane vs Data Plane topology (NEVER draws Hub as a proxy data relay!)
-  const { topoNodes, topoEdges } = useMemo(() => {
+  // Control Plane vs Data Plane topology:
+  // - Hub Data Plane: Left column = Real Logical Client Devices; Middle column = Federated Outposts enclosed inside outer Hub Domain box; Right column = Egress.
+  // - Active-Link-Only: Client -> Outpost and Outpost -> Egress edges are drawn ONLY when there is an active connection / positive traffic rate!
+  const { topoNodes, topoEdges, topoGroups, activeClientCount, totalClientCount } = useMemo(() => {
     const nodes: GraphNode[] = []
     const edges: GraphEdge[] = []
-    if (!instance) return { topoNodes: nodes, topoEdges: edges }
+    const groups: GraphGroup[] = []
+    const isZh = locale === 'zh-CN'
+    if (!instance) {
+      return { topoNodes: nodes, topoEdges: edges, topoGroups: groups, activeClientCount: 0, totalClientCount: 0 }
+    }
+
+    // Build friendly Outpost name map from telemetrySnapshot.outpost_directory or endpoint labels
+    const friendlyOutpostName = new Map<string, string>()
+    for (const dir of telemetrySnapshot?.outpost_directory ?? []) {
+      if (dir.outpost_instance_id && dir.name) {
+        friendlyOutpostName.set(dir.outpost_instance_id, dir.name)
+      }
+    }
+    const pairEpName = new Map<string, string>()
+    for (const ep of endpoints ?? []) {
+      const pid = String(ep.pair_id ?? '')
+      const rawLbl = String(ep.label ?? '').trim()
+      if (pid && rawLbl && !pairEpName.has(pid)) {
+        const clean = rawLbl
+          .replace(/\s+Hysteria2$/i, '')
+          .replace(/\s+VLESS\+REALITY$/i, '')
+          .replace(/\s+VLESS$/i, '')
+          .trim()
+        if (clean) pairEpName.set(pid, clean)
+      }
+    }
+    for (const pair of pairs ?? []) {
+      const oid = String(pair.outpost_id ?? '')
+      const pid = String(pair.pair_id ?? '')
+      if (oid && !friendlyOutpostName.has(oid) && pairEpName.has(pid)) {
+        friendlyOutpostName.set(oid, pairEpName.get(pid)!)
+      }
+    }
 
     if (graphPlane === 'data') {
-      const rateFlow = isMeasuredLive ? Math.max(1, Math.round(liveTotalRate)) : 0
-      const flowQuality = telemetrySnapshot?.quality === 'measured' ? 'measured' : telemetrySnapshot?.quality === 'stale' ? 'stale' : 'missing'
-      const rateLabel =
-        liveUpBps !== null || liveDownBps !== null
-          ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
-          : t.telemetryQualityMissing
-
-      nodes.push({
-        id: 'client-authz',
-        label: t.graphClientNode,
-        kind: 'CLIENT',
-        status: isMeasuredLive ? 'healthy' : 'unknown',
-        subtitle: t.attributionScopeLogical,
-      })
-
       if (instance.product === 'outpost') {
+        const outpostNodeId = `outpost-${instance.alias}`
+        const rateFlow = isMeasuredLive ? Math.max(1, Math.round(liveTotalRate)) : 0
+        const rateSubtitle =
+          isMeasuredLive
+            ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
+            : total24hBytes !== null
+              ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}`
+              : t.graphPlaneData
+
         nodes.push({
-          id: `outpost-${instance.alias}`,
+          id: outpostNodeId,
           label: instance.name ?? instance.alias,
           kind: 'OUTPOST',
           status: instanceSemanticStatus(instance.state),
           statusLabel: stateBadgeLabel(instance.state, t),
-          subtitle: t.graphPlaneData,
+          subtitle: rateSubtitle,
           badge: t.authorityLocal,
+          layer: 1,
+          order: 0,
         })
         nodes.push({
           id: 'egress-agg',
@@ -312,128 +340,405 @@ export function OverviewView({
           kind: 'EGRESS',
           status: isMeasuredLive ? 'healthy' : 'unknown',
           subtitle: total24hBytes !== null ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}` : '—',
+          layer: 2,
+          order: 0,
         })
-        edges.push({
-          id: 'flow-c-o',
-          from: 'client-authz',
-          to: `outpost-${instance.alias}`,
-          directed: true,
-          kind: 'data',
-          status: isMeasuredLive ? 'healthy' : 'unknown',
-          label: rateLabel,
-          flow: rateFlow,
-          quality: flowQuality,
-        })
-        edges.push({
-          id: 'flow-o-e',
-          from: `outpost-${instance.alias}`,
-          to: 'egress-agg',
-          directed: true,
-          kind: 'data',
-          status: isMeasuredLive ? 'healthy' : 'unknown',
-          label: total24hBytes !== null ? formatUnitValue(total24hBytes, 'bytes') : '—',
-          flow: rateFlow,
-          quality: flowQuality,
-        })
-        // Control plane peers (Hubs) connect ONLY via dashed control edge (flow=0)
-        for (const pair of pairs ?? []) {
-          const hubPeerId = String(pair.hub_id ?? pair.local_id ?? 'hub')
+
+        // Real connected client origins / active authorizations on this Outpost
+        const nowSec = Math.floor(Date.now() / 1000)
+        const onlineAuthSet = new Set(
+          (telemetrySnapshot?.online_by_auth ?? [])
+            .filter(o => o.online_count > 0)
+            .map(o => o.authorization_id),
+        )
+        const authGeoMap = new Map<string, string>()
+        for (const orig of telemetrySnapshot?.client_origins ?? []) {
+          if (orig.authorization_id && nowSec - orig.last_seen_ts <= 300) {
+            authGeoMap.set(orig.authorization_id, orig.label)
+          }
+        }
+
+        const authRows = telemetrySnapshot?.by_authorization ?? []
+        interface OutpostClientItem {
+          id: string
+          label: string
+          subtitle: string
+          active: boolean
+          rateBps: number
+          rateText: string
+        }
+        const clientItems: OutpostClientItem[] = []
+        if (authRows.length > 0) {
+          for (const row of authRows) {
+            const aid = row.authorization_id ?? 'unknown'
+            const rTotal = row.upload_bps + row.download_bps
+            const isOnline = rTotal > 0 || onlineAuthSet.has(aid)
+            const geoLabel = authGeoMap.get(aid)
+            const rateText = `↑ ${formatUnitValue(row.upload_bps, 'bytes/s')} · ↓ ${formatUnitValue(row.download_bps, 'bytes/s')}`
+            clientItems.push({
+              id: `client-${aid}`,
+              label: geoLabel
+                ? `${isZh ? '客户端' : 'Client'} · ${geoLabel}`
+                : `${isZh ? '授权会话' : 'Session'} ${aid.slice(0, 8)}`,
+              subtitle: isOnline
+                ? rateText
+                : `${isZh ? '空闲 · 24h' : 'Idle · 24h'} ${formatUnitValue(row.upload_bytes_24h + row.download_bytes_24h, 'bytes')}`,
+              active: isOnline,
+              rateBps: rTotal,
+              rateText,
+            })
+          }
+        } else if ((telemetrySnapshot?.client_origins?.length ?? 0) > 0) {
+          for (const orig of telemetrySnapshot?.client_origins ?? []) {
+            const isOnline = nowSec - orig.last_seen_ts <= 180
+            clientItems.push({
+              id: `client-orig-${orig.region_key}-${orig.protocol}`,
+              label: `${isZh ? '客户端' : 'Client'} · ${orig.label}`,
+              subtitle: `${orig.protocol} · ${orig.active_connections} ${isZh ? '连接' : 'conn'}`,
+              active: isOnline,
+              rateBps: isOnline ? Math.max(1, liveTotalRate) : 0,
+              rateText:
+                liveUpBps !== null || liveDownBps !== null
+                  ? `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`
+                  : `${orig.active_connections} conn`,
+            })
+          }
+        }
+
+        const activeCount = clientItems.filter(c => c.active).length
+        const totalCount = clientItems.length
+        const visibleClients =
+          clientFilter === 'active' ? clientItems.filter(c => c.active) : clientItems
+
+        if (visibleClients.length === 0) {
           nodes.push({
-            id: `ctrl-hub-${hubPeerId}`,
-            label: `Hub ${hubPeerId.slice(0, 8)}`,
-            kind: 'HUB',
-            status: String(pair.status) === 'active' ? 'healthy' : 'warning',
-            subtitle: t.graphPlaneControl,
-            badge: t.authorityRemote,
+            id: 'client-idle-placeholder',
+            label: isZh ? '暂无在线连接客户端' : 'No Active Connected Clients',
+            kind: 'CLIENT',
+            status: 'unknown',
+            subtitle:
+              totalCount > 0
+                ? isZh
+                  ? `共 ${totalCount} 个历史会话处于空闲`
+                  : `${totalCount} historical session(s) idle`
+                : isZh
+                  ? '等待代理连接进入'
+                  : 'Waiting for proxy connections',
+            layer: 0,
+            order: 0,
           })
-          edges.push({
-            id: `ctrl-edge-${hubPeerId}`,
-            from: `ctrl-hub-${hubPeerId}`,
-            to: `outpost-${instance.alias}`,
-            directed: true,
-            kind: 'control',
-            status: 'info',
-            label: t.graphPlaneControl,
-            flow: 0,
+        } else {
+          visibleClients.forEach((c, idx) => {
+            nodes.push({
+              id: c.id,
+              label: c.label,
+              kind: 'CLIENT',
+              status: c.active ? 'healthy' : 'unknown',
+              subtitle: c.subtitle,
+              badge: c.active ? (isZh ? '在线' : 'ONLINE') : isZh ? '空闲' : 'IDLE',
+              layer: 0,
+              order: c.active ? idx : 100 + idx,
+            })
+            if (c.active) {
+              edges.push({
+                id: `flow-${c.id}-o`,
+                from: c.id,
+                to: outpostNodeId,
+                directed: true,
+                kind: 'data',
+                status: 'healthy',
+                label: c.rateBps > 0 ? c.rateText : undefined,
+                flow: Math.max(1, Math.round(c.rateBps || rateFlow || 1)),
+                quality: 'measured',
+              })
+            }
           })
         }
-      } else {
-        // Hub view: Hub is strictly a control-plane node; data flows Client -> Outpost(s) -> Egress!
-        nodes.push({
-          id: `ctrl-hub-${instance.alias}`,
-          label: instance.name ?? instance.alias,
-          kind: 'HUB',
-          status: instanceSemanticStatus(instance.state),
-          subtitle: t.graphPlaneControl,
-          badge: t.authorityLocal,
-        })
-        nodes.push({
-          id: 'egress-agg',
-          label: t.graphEgressNode,
-          kind: 'EGRESS',
-          status: isMeasuredLive ? 'healthy' : 'unknown',
-          subtitle: total24hBytes !== null ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}` : '—',
-        })
-        const byOutpostMap = new Map(
-          (telemetrySnapshot?.by_outpost ?? []).map(row => [row.outpost_instance_id, row]),
-        )
-        const activePairs = pairs ?? []
-        for (const pair of activePairs) {
-          const outId = String(pair.outpost_id ?? pair.pair_id ?? 'outpost')
-          const pStatus = String(pair.status ?? 'unknown')
-          const sem: SemanticStatus = pStatus === 'active' ? 'healthy' : 'warning'
-          const opMetrics = byOutpostMap.get(outId)
-          const opRateTotal = opMetrics ? opMetrics.upload_bps + opMetrics.download_bps : 0
-          const opHasRate = opMetrics !== undefined && opRateTotal > 0
-          const op24hBytes = opMetrics ? opMetrics.upload_bytes_24h + opMetrics.download_bytes_24h : null
-          const opRateLabel = opMetrics
-            ? `↑ ${formatUnitValue(opMetrics.upload_bps, 'bytes/s')} · ↓ ${formatUnitValue(opMetrics.download_bps, 'bytes/s')}`
-            : '—'
-          const opFlow = pStatus === 'active' && opHasRate ? Math.max(1, Math.round(opRateTotal)) : 0
-          const opQuality = opMetrics ? (opHasRate ? 'measured' : 'stale') : 'missing'
-          nodes.push({
-            id: `outpost-${outId}`,
-            label: `Outpost ${outId.slice(0, 8)}`,
-            kind: 'OUTPOST',
-            status: sem,
-            subtitle: t.graphPlaneData,
-            badge: t.authorityRemote,
-          })
+
+        if (isMeasuredLive || activeCount > 0) {
           edges.push({
-            id: `flow-c-${outId}`,
-            from: 'client-authz',
-            to: `outpost-${outId}`,
-            directed: true,
-            kind: 'data',
-            status: opHasRate && pStatus === 'active' ? 'healthy' : 'unknown',
-            label: opRateLabel,
-            flow: opFlow,
-            quality: opQuality,
-          })
-          edges.push({
-            id: `flow-${outId}-e`,
-            from: `outpost-${outId}`,
+            id: 'flow-o-e',
+            from: outpostNodeId,
             to: 'egress-agg',
             directed: true,
             kind: 'data',
-            status: opHasRate && pStatus === 'active' ? 'healthy' : 'unknown',
-            label: op24hBytes !== null ? formatUnitValue(op24hBytes, 'bytes') : '—',
-            flow: opFlow,
-            quality: opQuality,
-          })
-          edges.push({
-            id: `ctrl-hub-${outId}`,
-            from: `ctrl-hub-${instance.alias}`,
-            to: `outpost-${outId}`,
-            directed: true,
-            kind: 'control',
-            status: sem,
-            label: t.graphPlaneControl,
-            flow: 0,
+            status: 'healthy',
+            label: `↑ ${formatUnitValue(liveUpBps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(liveDownBps ?? 0, 'bytes/s')}`,
+            flow: Math.max(1, rateFlow || 1),
+            quality: 'measured',
           })
         }
+
+        return {
+          topoNodes: nodes,
+          topoEdges: edges,
+          topoGroups: groups,
+          activeClientCount: activeCount,
+          totalClientCount: totalCount,
+        }
       }
-      return { topoNodes: nodes, topoEdges: edges }
+
+      // --- HUB MODE DATA PLANE ---
+      // Middle Column (layer 1): Federated Outposts wrapped inside an outer Hub Domain container frame!
+      const byOutpostMap = new Map(
+        (telemetrySnapshot?.by_outpost ?? []).map(row => [row.outpost_instance_id, row]),
+      )
+      const outpostNodeIds: string[] = []
+      const outpostSources =
+        (telemetrySnapshot?.outpost_directory?.length ?? 0) > 0
+          ? (telemetrySnapshot!.outpost_directory ?? []).map(d => ({
+              outId: d.outpost_instance_id,
+              name: d.name,
+              status: d.status,
+              geoLabel: d.geo?.city ? `${d.geo.city}, ${d.geo.country_code}` : d.geo?.country_code,
+            }))
+          : (pairs ?? []).map(pair => {
+              const outId = String(pair.outpost_id ?? pair.pair_id ?? 'outpost')
+              return {
+                outId,
+                name: friendlyOutpostName.get(outId) ?? `Outpost ${outId.slice(0, 8)}`,
+                status: String(pair.status ?? 'unknown'),
+                geoLabel: undefined,
+              }
+            })
+
+      // Track active client -> outpost links
+      const nowSec = Math.floor(Date.now() / 1000)
+      const activeOriginPairs = new Set<string>()
+      const deviceGeoLabel = new Map<string, string>()
+      for (const orig of telemetrySnapshot?.client_origins ?? []) {
+        if (orig.device_id && orig.outpost_instance_id && nowSec - orig.last_seen_ts <= 180) {
+          activeOriginPairs.add(`${orig.device_id}::${orig.outpost_instance_id}`)
+          deviceGeoLabel.set(orig.device_id, orig.label)
+        }
+      }
+
+      const activeLinksByOutpost = new Set<string>()
+      const linkRows = telemetrySnapshot?.by_device_outpost ?? []
+      for (const lr of linkRows) {
+        const rate = lr.upload_bps + lr.download_bps
+        const key = `${lr.device_id}::${lr.outpost_instance_id}`
+        if (rate > 0 || activeOriginPairs.has(key)) {
+          activeLinksByOutpost.add(lr.outpost_instance_id)
+        }
+      }
+
+      outpostSources.forEach((op, idx) => {
+        const nodeId = `outpost-${op.outId}`
+        outpostNodeIds.push(nodeId)
+        const opMetrics = byOutpostMap.get(op.outId)
+        const opRateTotal = opMetrics ? opMetrics.upload_bps + opMetrics.download_bps : 0
+        const opActive = op.status === 'active' && (opRateTotal > 0 || activeLinksByOutpost.has(op.outId))
+        const op24hBytes = opMetrics ? opMetrics.upload_bytes_24h + opMetrics.download_bytes_24h : 0
+        const sem: SemanticStatus = op.status === 'active' ? 'healthy' : 'warning'
+        const subtitle = opActive
+          ? `↑ ${formatUnitValue(opMetrics?.upload_bps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(opMetrics?.download_bps ?? 0, 'bytes/s')}`
+          : `${op.geoLabel ? `${op.geoLabel} · ` : ''}24h: ${formatUnitValue(op24hBytes, 'bytes')}`
+
+        nodes.push({
+          id: nodeId,
+          label: op.name,
+          kind: 'OUTPOST',
+          status: sem,
+          subtitle,
+          badge: opActive ? (isZh ? '转发中' : 'ACTIVE') : op.geoLabel ?? (isZh ? '待命' : 'STANDBY'),
+          layer: 1,
+          order: opActive ? idx : 50 + idx,
+        })
+
+        // Draw Outpost -> Egress edge ONLY when Outpost actually has active traffic!
+        if (opActive) {
+          edges.push({
+            id: `flow-${op.outId}-egress`,
+            from: nodeId,
+            to: 'egress-agg',
+            directed: true,
+            kind: 'data',
+            status: 'healthy',
+            label:
+              opRateTotal > 0
+                ? `↑ ${formatUnitValue(opMetrics?.upload_bps ?? 0, 'bytes/s')} · ↓ ${formatUnitValue(opMetrics?.download_bps ?? 0, 'bytes/s')}`
+                : formatUnitValue(op24hBytes, 'bytes'),
+            flow: Math.max(1, Math.round(opRateTotal || 1)),
+            quality: 'measured',
+          })
+        }
+      })
+
+      if (outpostNodeIds.length > 0) {
+        groups.push({
+          id: `hub-domain-${instance.alias}`,
+          label: `${instance.name ?? instance.alias} · ${isZh ? 'Hub 联邦授权域' : 'Hub Federation Domain'}`,
+          badge: 'HUB',
+          status: instanceSemanticStatus(instance.state),
+          nodeIds: outpostNodeIds,
+        })
+      }
+
+      nodes.push({
+        id: 'egress-agg',
+        label: t.graphEgressNode,
+        kind: 'EGRESS',
+        status: edges.length > 0 ? 'healthy' : 'unknown',
+        subtitle: total24hBytes !== null ? `24h: ${formatUnitValue(total24hBytes, 'bytes')}` : '—',
+        layer: 2,
+        order: 0,
+      })
+
+      // Left Column (layer 0): Real Logical Client Devices
+      const deviceMetricsMap = new Map(
+        (telemetrySnapshot?.by_device ?? []).map(d => [d.device_id ?? '', d]),
+      )
+      interface ClientDeviceEntry {
+        deviceId: string
+        label: string
+        enabled: boolean
+        upBps: number
+        downBps: number
+        bytes24h: number
+        links: Array<{ outpostId: string; upBps: number; downBps: number }>
+      }
+      const deviceMap = new Map<string, ClientDeviceEntry>()
+
+      for (const kd of telemetrySnapshot?.known_devices ?? []) {
+        const dm = deviceMetricsMap.get(kd.device_id)
+        deviceMap.set(kd.device_id, {
+          deviceId: kd.device_id,
+          label: kd.user_name ? `${kd.user_name} / ${kd.device_name}` : kd.device_name,
+          enabled: kd.enabled,
+          upBps: dm?.upload_bps ?? 0,
+          downBps: dm?.download_bps ?? 0,
+          bytes24h: dm ? dm.upload_bytes_24h + dm.download_bytes_24h : 0,
+          links: [],
+        })
+      }
+      for (const dm of telemetrySnapshot?.by_device ?? []) {
+        const did = dm.device_id ?? ''
+        if (!did || deviceMap.has(did)) continue
+        const dName = dm.device_name ?? did.slice(0, 8)
+        deviceMap.set(did, {
+          deviceId: did,
+          label: dm.user_name ? `${dm.user_name} / ${dName}` : dName,
+          enabled: true,
+          upBps: dm.upload_bps,
+          downBps: dm.download_bps,
+          bytes24h: dm.upload_bytes_24h + dm.download_bytes_24h,
+          links: [],
+        })
+      }
+
+      for (const lr of linkRows) {
+        const key = `${lr.device_id}::${lr.outpost_instance_id}`
+        const isActive = lr.upload_bps + lr.download_bps > 0 || activeOriginPairs.has(key)
+        if (!isActive) continue
+        if (!deviceMap.has(lr.device_id)) {
+          deviceMap.set(lr.device_id, {
+            deviceId: lr.device_id,
+            label: lr.user_name ? `${lr.user_name} / ${lr.device_name}` : lr.device_name,
+            enabled: true,
+            upBps: lr.upload_bps,
+            downBps: lr.download_bps,
+            bytes24h: lr.upload_bytes_24h + lr.download_bytes_24h,
+            links: [],
+          })
+        }
+        deviceMap.get(lr.device_id)!.links.push({
+          outpostId: lr.outpost_instance_id,
+          upBps: lr.upload_bps,
+          downBps: lr.download_bps,
+        })
+      }
+      // Also attach active origin pairs that haven't flushed a full minute bucket yet
+      for (const pairKey of activeOriginPairs) {
+        const [did, oid] = pairKey.split('::')
+        if (!did || !oid) continue
+        const entry = deviceMap.get(did)
+        if (entry && !entry.links.some(l => l.outpostId === oid)) {
+          entry.links.push({ outpostId: oid, upBps: 0, downBps: 0 })
+        }
+      }
+
+      const allDevices = Array.from(deviceMap.values())
+      const activeCount = allDevices.filter(d => d.links.length > 0).length
+      const totalCount = allDevices.length
+      const visibleDevices =
+        clientFilter === 'active' ? allDevices.filter(d => d.links.length > 0) : allDevices
+
+      if (visibleDevices.length === 0) {
+        nodes.push({
+          id: 'client-none-active',
+          label: isZh ? '当前无在线连接客户端' : 'No Online Connected Clients',
+          kind: 'CLIENT',
+          status: 'unknown',
+          subtitle:
+            totalCount > 0
+              ? isZh
+                ? `已配置 ${totalCount} 台客户端（当前均空闲）`
+                : `${totalCount} configured client(s) currently idle`
+              : isZh
+                ? '尚未创建客户端订阅'
+                : 'No client devices configured',
+          layer: 0,
+          order: 0,
+        })
+      } else {
+        visibleDevices.forEach((dev, idx) => {
+          const isOnline = dev.links.length > 0
+          const cNodeId = `client-dev-${dev.deviceId}`
+          const geoCity = deviceGeoLabel.get(dev.deviceId)
+          const subText = isOnline
+            ? dev.upBps + dev.downBps > 0
+              ? `↑ ${formatUnitValue(dev.upBps, 'bytes/s')} · ↓ ${formatUnitValue(dev.downBps, 'bytes/s')}`
+              : `${geoCity ? `${geoCity} · ` : ''}${isZh ? '已建立连接' : 'Connected'}`
+            : !dev.enabled
+              ? isZh
+                ? '已禁用'
+                : 'Disabled'
+              : `${isZh ? '空闲 · 24h' : 'Idle · 24h'} ${formatUnitValue(dev.bytes24h, 'bytes')}`
+
+          nodes.push({
+            id: cNodeId,
+            label: dev.label,
+            kind: 'CLIENT',
+            status: !dev.enabled ? 'warning' : isOnline ? 'healthy' : 'unknown',
+            subtitle: subText,
+            badge: isOnline ? (geoCity ?? (isZh ? '在线' : 'ONLINE')) : isZh ? '离线/空闲' : 'IDLE',
+            layer: 0,
+            order: isOnline ? idx : 100 + idx,
+          })
+
+          // ONLY draw Client -> Outpost edges for actual active links!
+          for (const lk of dev.links) {
+            const targetOutNode = `outpost-${lk.outpostId}`
+            if (!outpostNodeIds.includes(targetOutNode)) continue
+            const lkRate = lk.upBps + lk.downBps
+            edges.push({
+              id: `flow-${dev.deviceId}-${lk.outpostId}`,
+              from: cNodeId,
+              to: targetOutNode,
+              directed: true,
+              kind: 'data',
+              status: 'healthy',
+              label:
+                lkRate > 0
+                  ? `↑ ${formatUnitValue(lk.upBps, 'bytes/s')} · ↓ ${formatUnitValue(lk.downBps, 'bytes/s')}`
+                  : isZh
+                    ? '在线连接'
+                    : 'Connected',
+              flow: Math.max(1, Math.round(lkRate || 1)),
+              quality: 'measured',
+            })
+          }
+        })
+      }
+
+      return {
+        topoNodes: nodes,
+        topoEdges: edges,
+        topoGroups: groups,
+        activeClientCount: activeCount,
+        totalClientCount: totalCount,
+      }
     }
 
     // Control Plane static view
@@ -453,9 +758,12 @@ export function OverviewView({
       const semantic: SemanticStatus =
         pairStatus === 'active' ? 'healthy' : pairStatus === 'pending' ? 'warning' : 'critical'
       const grant = pair.grant as Record<string, unknown> | null | undefined
+      const resolvedLabel = isHub
+        ? friendlyOutpostName.get(peerId) ?? `Outpost ${peerId.slice(0, 8)}`
+        : `Hub ${peerId.slice(0, 8)}`
       nodes.push({
         id: `peer-${peerId}`,
-        label: `${isHub ? 'Outpost' : 'Hub'} ${peerId.slice(0, 8)}`,
+        label: resolvedLabel,
         kind: isHub ? 'OUTPOST' : 'HUB',
         status: semantic,
         statusLabel: translateStatus(pairStatus, t),
@@ -475,27 +783,69 @@ export function OverviewView({
         flow: 0,
       })
     }
-    return { topoNodes: nodes, topoEdges: edges }
-  }, [instance, pairs, graphPlane, isMeasuredLive, liveTotalRate, liveUpBps, liveDownBps, total24hBytes, telemetrySnapshot, t])
+    return {
+      topoNodes: nodes,
+      topoEdges: edges,
+      topoGroups: groups,
+      activeClientCount: 0,
+      totalClientCount: 0,
+    }
+  }, [
+    instance,
+    pairs,
+    endpoints,
+    graphPlane,
+    clientFilter,
+    isMeasuredLive,
+    liveTotalRate,
+    liveUpBps,
+    liveDownBps,
+    total24hBytes,
+    telemetrySnapshot,
+    locale,
+    t,
+  ])
 
   const planeToggle = (
-    <div className="btn-group" role="group" aria-label="Topology plane">
-      <button
-        type="button"
-        className={`btn small ${graphPlane === 'data' ? 'primary' : 'ghost'}`}
-        data-testid="graph-plane-data"
-        onClick={() => setGraphPlane('data')}
-      >
-        {t.graphPlaneData}
-      </button>
-      <button
-        type="button"
-        className={`btn small ${graphPlane === 'control' ? 'primary' : 'ghost'}`}
-        data-testid="graph-plane-control"
-        onClick={() => setGraphPlane('control')}
-      >
-        {t.graphPlaneControl}
-      </button>
+    <div className="inline-actions">
+      <div className="btn-group" role="group" aria-label="Topology plane">
+        <button
+          type="button"
+          className={`btn small ${graphPlane === 'data' ? 'primary' : 'ghost'}`}
+          data-testid="graph-plane-data"
+          onClick={() => setGraphPlane('data')}
+        >
+          {t.graphPlaneData}
+        </button>
+        <button
+          type="button"
+          className={`btn small ${graphPlane === 'control' ? 'primary' : 'ghost'}`}
+          data-testid="graph-plane-control"
+          onClick={() => setGraphPlane('control')}
+        >
+          {t.graphPlaneControl}
+        </button>
+      </div>
+      {graphPlane === 'data' && (
+        <div className="btn-group" role="group" aria-label="Client visibility filter">
+          <button
+            type="button"
+            className={`btn small ${clientFilter === 'active' ? 'primary' : 'ghost'}`}
+            data-testid="graph-client-filter-active"
+            onClick={() => setClientFilter('active')}
+          >
+            {locale === 'zh-CN' ? `仅在线连接 (${activeClientCount})` : `Active Only (${activeClientCount})`}
+          </button>
+          <button
+            type="button"
+            className={`btn small ${clientFilter === 'all' ? 'primary' : 'ghost'}`}
+            data-testid="graph-client-filter-all"
+            onClick={() => setClientFilter('all')}
+          >
+            {locale === 'zh-CN' ? `全部客户端 (${totalClientCount})` : `All Clients (${totalClientCount})`}
+          </button>
+        </div>
+      )}
     </div>
   )
 
@@ -681,54 +1031,11 @@ export function OverviewView({
   const readinessText =
     readinessRatio === null ? t.unavailable : `${verifiedOkChecks}/${verifiedTotalChecks}`
 
-  const globalInventoryStrip =
-    allInstances.length > 1 ? (
-      <section className="global-inventory-bar" aria-label={t.workspaceGlobal} data-testid="global-instance-inventory">
-        <span className="global-inventory-label">
-          {t.workspaceGlobal} ({allInstances.length})
-        </span>
-        <div className="global-inventory-pills">
-          {allInstances.map(inst => {
-            const isActive = inst.instance_id === instance?.instance_id
-            return (
-              <div key={inst.instance_id} className="instance-tile-wrap">
-                <button
-                  type="button"
-                  className={`instance-tile ${isActive ? 'active' : ''}`}
-                  data-testid={`global-tile-${inst.alias}`}
-                  onClick={() => onSelectInstance?.(inst.alias)}
-                >
-                  <strong>{inst.alias}</strong>
-                  <StatusBadge status={instanceSemanticStatus(inst.state)} label={stateBadgeLabel(inst.state, t)} />
-                  <span className="instance-tile-meta">
-                    {inst.product.toUpperCase()} · {inst.instance_id.slice(0, 6)}
-                  </span>
-                </button>
-                {inst.product === 'outpost' && inst.state === 'online' && onInspectOutpostFlows && (
-                  <button
-                    type="button"
-                    className="btn ghost instance-tile-flow-btn"
-                    data-testid={`overview-inspect-flows-${inst.alias}`}
-                    aria-label={`${t.liveFlowsInspectDrawerBtn} (${inst.alias})`}
-                    title={t.liveFlowsInspectDrawerBtn}
-                    onClick={() => onInspectOutpostFlows(inst.alias)}
-                  >
-                    <Radio size={13} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </section>
-    ) : null
-
   // --- FLIGHT HUD SKIN (Original geometric FUI cockpit layout) ---
   if (skin.shell === 'flight-hud') {
     return (
       <TechGridBackdrop>
         <section className="page-section hud-cockpit" aria-labelledby="overview-heading" data-testid="flight-hud-overview">
-          {globalInventoryStrip}
           <HudFrame
             title={t.hudDeckTitle}
             subtitle={`${instance?.alias ?? '—'} (${instance?.product.toUpperCase() ?? '—'}) · ${observedAt || '—'} · ${revision || '—'}`}
@@ -775,9 +1082,10 @@ export function OverviewView({
                 <GraphView
                   title={graphPlane === 'data' ? t.graphPlaneData : t.hudTopologyTitle}
                   headerActions={planeToggle}
-                  maxHeight={260}
+                  maxHeight={300}
                   nodes={topoNodes}
                   edges={topoEdges}
+                  groups={topoGroups}
                   motion={effectiveMotion}
                   notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
                   listToggleLabel={t.fedGraphListToggle}
@@ -845,7 +1153,6 @@ export function OverviewView({
   if (skin.shell === 'sidebar') {
     return (
       <section className="page-section command-deck-overview" aria-labelledby="overview-heading" data-testid="command-deck-overview">
-        {globalInventoryStrip}
         <header className="workspace-header">
           <div>
             <h1 id="overview-heading">{t.overviewTitle}</h1>
@@ -906,9 +1213,10 @@ export function OverviewView({
             <GraphView
               title={graphPlane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
               headerActions={planeToggle}
-              maxHeight={280}
+              maxHeight={310}
               nodes={topoNodes}
               edges={topoEdges}
+              groups={topoGroups}
               motion={effectiveMotion}
               notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
               listToggleLabel={t.fedGraphListToggle}
@@ -955,7 +1263,6 @@ export function OverviewView({
   if (skin.shell === 'minimal') {
     return (
       <section className="page-section minimal-overview" aria-labelledby="overview-heading" data-testid="minimal-overview">
-        {globalInventoryStrip}
         <header className="workspace-header">
           <h1 id="overview-heading">{t.overviewTitle}</h1>
           <StatusBadge status={healthSemantic} label={translateStatus(healthRaw, t)} />
@@ -1013,7 +1320,6 @@ export function OverviewView({
   // --- CLASSIC SKIN (Framework DashboardSurface collection grid) ---
   return (
     <section className="page-section classic-overview" aria-labelledby="overview-heading" data-testid="classic-overview">
-      {globalInventoryStrip}
       <header className="workspace-header">
         <div>
           <h1 id="overview-heading">{t.overviewTitle}</h1>
@@ -1103,9 +1409,10 @@ export function OverviewView({
       <GraphView
         title={graphPlane === 'data' ? t.graphPlaneData : t.fedGraphTitle}
         headerActions={planeToggle}
-        maxHeight={280}
+        maxHeight={310}
         nodes={topoNodes}
         edges={topoEdges}
+        groups={topoGroups}
         motion={effectiveMotion}
         notice={graphPlane === 'data' ? t.graphDataPlaneNotice : t.fedGraphNotice}
         listToggleLabel={t.fedGraphListToggle}

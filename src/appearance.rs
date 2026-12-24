@@ -343,8 +343,8 @@ impl Default for Preferences {
         Self {
             schema_version: 1,
             locale: "zh-CN".into(),
-            skin: "classic".into(),
-            theme_id: "graphite".into(),
+            skin: "command-deck".into(),
+            theme_id: "slate-blue".into(),
             theme_version: 1,
             mode: "dark".into(),
             density: "comfortable".into(),

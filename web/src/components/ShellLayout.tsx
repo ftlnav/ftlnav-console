@@ -15,14 +15,13 @@ import {
   Users,
 } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
-import { AppShell, type ShellNavItem } from '@dashboard-collections/framework/shell'
+import { AppShell, WorkspaceSwitcher, type ShellNavItem, type WorkspaceSwitcherItem } from '@dashboard-collections/framework/shell'
 import { StatusBadge, type SemanticStatus } from '@dashboard-collections/framework/overlays'
 import type { LiveConnectionState } from '@dashboard-collections/framework/observability'
 import { HudReticle } from '@dashboard-collections/framework/hud'
 import type { SkinShellKind } from '@dashboard-collections/framework/motion'
 import type { InstanceSummary, SkinManifest } from '../api/client.ts'
 import type { ConsoleMessages } from '../i18n/messages.ts'
-import { BUILTIN_SKINS } from '../skins/registry.ts'
 
 export type NavTab =
   | 'overview'
@@ -38,7 +37,7 @@ export type NavTab =
 export interface NavItem {
   id: NavTab
   label: string
-  group: 'core' | 'hub' | 'outpost' | 'system'
+  group: 'observability' | 'access' | 'network' | 'system'
 }
 
 interface Props {
@@ -69,7 +68,7 @@ interface Props {
   onSelectInstance: (alias: string) => void
   onSelectTab: (tab: NavTab) => void
   onQuickLocale: (locale: 'zh-CN' | 'en') => void
-  onQuickSkin: (skinId: string) => void
+  onInspectOutpostFlows?: (alias: string) => void
   onRefresh: () => void
   onSignOut: () => void
   children: ReactNode
@@ -171,7 +170,7 @@ export function ShellLayout({
   onSelectInstance,
   onSelectTab,
   onQuickLocale,
-  onQuickSkin,
+  onInspectOutpostFlows,
   onRefresh,
   onSignOut,
   children,
@@ -194,8 +193,18 @@ export function ShellLayout({
 
   const navGroupLabels =
     locale === 'zh-CN'
-      ? { core: '核心控制', hub: 'Hub 域管理', outpost: 'Outpost 节点', system: '系统设置' }
-      : { core: 'Core', hub: 'Hub Domain', outpost: 'Outpost Edge', system: 'System' }
+      ? {
+          observability: '态势与观测',
+          access: '接入与分流',
+          network: '联邦与节点',
+          system: '运维与偏好',
+        }
+      : {
+          observability: 'Observability',
+          access: 'Access & Routing',
+          network: 'Federation & Nodes',
+          system: 'Ops & Preferences',
+        }
 
   const brand = (
     <div className="brand" data-testid="console-brand">
@@ -285,42 +294,47 @@ export function ShellLayout({
     </div>
   )
 
+  // Unified Hub-first workspace dropdown items (merges former Red Box inventory + Blue Box selector)
+  const sortedInstances = [...instances].sort(
+    (a, b) => (a.product === 'hub' ? 0 : 1) - (b.product === 'hub' ? 0 : 1) || a.alias.localeCompare(b.alias),
+  )
+  const switcherItems: WorkspaceSwitcherItem[] = sortedInstances.map(inst => ({
+    id: inst.alias,
+    label: inst.alias,
+    roleBadge: inst.product.toUpperCase(),
+    status: instanceSemanticStatus(inst.state),
+    statusLabel: stateBadgeLabel(inst.state, t),
+    meta: `${inst.name ? `${inst.name} · ` : ''}${inst.product_version ? `v${inst.product_version} · ` : ''}${inst.instance_id.slice(0, 6)}`,
+    inlineAction:
+      inst.product === 'outpost' && inst.state === 'online' && onInspectOutpostFlows ? (
+        <button
+          type="button"
+          className="btn ghost xs"
+          data-testid={`overview-inspect-flows-${inst.alias}`}
+          aria-label={`${t.liveFlowsInspectDrawerBtn} (${inst.alias})`}
+          title={t.liveFlowsInspectDrawerBtn}
+          onClick={() => onInspectOutpostFlows(inst.alias)}
+        >
+          <Radio size={13} aria-hidden="true" />
+        </button>
+      ) : undefined,
+  }))
+
   const headerActions = (
     <div className="shell-controls">
       {statusBadges}
       <span className="topbar-divider" aria-hidden="true" />
-      {instances.length > 0 && (
-        <label className="compact-select">
-          <span className="sr-only">{t.instanceSelector}</span>
-          <select
-            aria-label={t.instanceSelector}
-            data-testid="instance-switcher"
-            value={activeAlias}
-            onChange={e => onSelectInstance(e.target.value)}
-          >
-            {instances.map(inst => (
-              <option key={inst.alias} value={inst.alias}>
-                {inst.alias} ({inst.product})
-              </option>
-            ))}
-          </select>
-        </label>
+      {switcherItems.length > 0 && (
+        <WorkspaceSwitcher
+          items={switcherItems}
+          activeId={activeAlias}
+          onSelect={onSelectInstance}
+          summaryTitle={`${t.workspaceGlobal} (${switcherItems.length})`}
+          summaryMeta={deploymentLabel}
+          ariaLabel={t.instanceSelector}
+          testId="instance-switcher"
+        />
       )}
-      <label className="compact-select">
-        <span className="sr-only">{t.settingsSkinSection}</span>
-        <select
-          aria-label={t.settingsSkinSection}
-          data-testid="skin-switcher"
-          value={skin.id}
-          onChange={e => onQuickSkin(e.target.value)}
-        >
-          {BUILTIN_SKINS.map(item => (
-            <option key={item.id} value={item.id}>
-              {locale === 'zh-CN' ? item.localizedName['zh-CN'] : item.localizedName.en}
-            </option>
-          ))}
-        </select>
-      </label>
       <button
         type="button"
         className="btn ghost"

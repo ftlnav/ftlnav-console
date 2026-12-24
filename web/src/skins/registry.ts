@@ -118,7 +118,7 @@ export function earlyPresentation(): { locale: LocalePreference; preset: Appeara
       : 'zh-CN'
     const skin = typeof data.skin === 'string' && BUILTIN_SKINS.some(s => s.id === data.skin)
       ? data.skin
-      : 'classic'
+      : 'command-deck'
     return {
       locale,
       skin,
@@ -129,7 +129,7 @@ export function earlyPresentation(): { locale: LocalePreference; preset: Appeara
       },
     }
   } catch {
-    return { locale: 'zh-CN', skin: 'classic', preset: { ...defaultAppearance } }
+    return { locale: 'zh-CN', skin: 'command-deck', preset: { ...defaultAppearance } }
   }
 }
 
@@ -177,6 +177,7 @@ export function resolveSkin(skinId: string, customSkins: readonly SkinManifest[]
   return (
     BUILTIN_SKINS.find(s => s.id === skinId) ??
     customSkins.find(s => s.id === skinId) ??
+    BUILTIN_SKINS.find(s => s.id === 'command-deck') ??
     BUILTIN_SKINS[0]
   )
 }
