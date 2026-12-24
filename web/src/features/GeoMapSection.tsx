@@ -29,6 +29,11 @@ interface Props {
   height?: number
 }
 
+function compactPlaceLabel(raw: string): string {
+  const stripped = raw.replace(/\s*\([^)]*\)/g, '').trim()
+  return stripped.length > 20 ? `${stripped.slice(0, 19)}…` : stripped
+}
+
 function inferTimeZone(cc: string | undefined | null, lon: number): string | undefined {
   switch ((cc ?? '').toUpperCase()) {
     case 'JP':
@@ -331,10 +336,11 @@ export function GeoMapSection({
       const cNodeId = `client-ip-${rKey}`
       const anyActive = [...reg.outpostLinks.values()].some(l => l.active)
       const devList = [...reg.devices]
+      const shortPlace = compactPlaceLabel(reg.label)
       const nodeTitle =
         devList.length === 1
-          ? `${devList[0]} (${reg.label})`
-          : `${isZh ? '客户端' : 'Client'} · ${reg.label}`
+          ? devList[0]!
+          : `${isZh ? '客户端' : 'Client'} · ${shortPlace}`
       outNodes.push({
         id: cNodeId,
         label: nodeTitle,
@@ -427,8 +433,9 @@ export function GeoMapSection({
         const key = `${tg.country_code}:${tg.city ?? ''}`
         let cur = targetNodesMap.get(key)
         if (!cur) {
+          const shortCity = tg.city ? compactPlaceLabel(tg.city) : tg.country_name
           cur = {
-            label: tg.city ? `${tg.city} (${tg.country_code})` : `${tg.country_name} (${tg.country_code})`,
+            label: `${shortCity} (${tg.country_code})`,
             region: `${tg.country_name}${tg.city ? ` · ${tg.city}` : ''}`,
             cc: tg.country_code,
             lat: tg.lat,
