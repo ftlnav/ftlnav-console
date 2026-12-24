@@ -635,6 +635,11 @@ const enExt = {
   authOidcErrGeneric: 'OIDC authentication failed',
   authRevokeOthersBtn: 'Revoke Other Sessions',
   authRevokeOthersSuccess: 'Revoked other active sessions',
+  replanBtn: 'Refresh & Re-plan',
+  deliveryModeSwitchToDigest: 'Default Custody: Managed → Digest-Only',
+  deliveryModeSwitchToManaged: 'Default Custody: Digest-Only → Managed',
+  deliveryGenPrefix: 'Gen',
+  deliveryInvitationLabel: 'One-Time Invitation Token',
 } as const
 
 const zhCN: Record<keyof typeof en, string> = {
@@ -1265,6 +1270,11 @@ const zhCNExt: Record<keyof typeof enExt, string> = {
   authOidcErrGeneric: 'OIDC 单点登录失败',
   authRevokeOthersBtn: '注销其他设备会话',
   authRevokeOthersSuccess: '已注销其他活跃会话',
+  replanBtn: '刷新并重新生成计划',
+  deliveryModeSwitchToDigest: '默认托管：加密托管 → 仅存摘要',
+  deliveryModeSwitchToManaged: '默认托管：仅存摘要 → 加密托管',
+  deliveryGenPrefix: '第',
+  deliveryInvitationLabel: '一次性联邦邀请令牌',
 }
 
 export type ConsoleMessages = Readonly<Record<keyof typeof en | keyof typeof enExt, string>>
@@ -1399,4 +1409,218 @@ export function translateWidgetId(id: string, t: ConsoleMessages): string {
     default:
       return id
   }
+}
+
+export function translateActionSlug(action: string, t: ConsoleMessages): string {
+  const isZh = t.close === '关闭'
+  const mapZh: Record<string, string> = {
+    'user.create': '创建用户',
+    'user.rename': '重命名用户',
+    'user.set_enabled': '启停用户访问',
+    'user.delete': '删除用户并撤销设备',
+    'device.create': '创建逻辑设备',
+    'device.rename': '重命名逻辑设备',
+    'device.set_enabled': '启停逻辑设备',
+    'device.revoke': '撤销逻辑设备授权',
+    'subscription.onboard': '一站式接入用户 / 设备 / 订阅',
+    'subscription.create': '创建设备订阅',
+    'subscription.edit': '编辑订阅路由与范围',
+    'subscription.transition': '变更订阅状态',
+    'subscription.rotate_url': '轮换订阅下载链接',
+    'subscription.rotate_credentials': '轮换代理连接凭据',
+    'subscription.export': '核验持有者地址并导出快照',
+    'subscription.delivery.import': '无损导入原订阅链接至加密库',
+    'subscription.delivery.mode': '切换订阅交付托管模式',
+    'routing.set_default': '更新默认路由与代理组设置',
+    'rules.refresh': '刷新固定五集规则库',
+    'rules.stage': '暂存并校验规则候选',
+    'rules.activate': '核验并激活暂存规则',
+    'rules.rollback': '回退至上一验证规则集',
+    'federation.invite': '签发一次性联邦配对邀请',
+    'federation.cancel_invite': '取消待处理联邦邀请',
+    'federation.approve': '核对比对码并批准联邦配对',
+    'federation.revoke_pair': '撤销联邦配对关系',
+    'federation.join': '加入远端 Hub 联邦',
+    'federation.grant_upsert': '签发 / 续期端点授权 (Grant)',
+    'endpoint.edit': '定向编辑端点配置',
+    'core.use': '切换已验证代理核心',
+    'core.rollback': '回退上一代理核心版本',
+    'certificate.renew': '执行受管 ACME 证书续期',
+    'certificate.schedule': '启用证书自动续期定时器',
+    'beacon.reload': '重载受管 Beacon 监听',
+    'beacon.renew': '续期受管 Beacon 证书',
+    'beacon.schedule': '启用 Beacon 自动续期定时器',
+    'backup.create': '生成脱敏配置备份',
+    'service.start': '启动本机服务',
+    'service.stop': '停止本机服务',
+    'service.restart': '重启本机服务',
+  }
+  const mapEn: Record<string, string> = {
+    'user.create': 'Create User',
+    'user.rename': 'Rename User',
+    'user.set_enabled': 'Toggle User Access',
+    'user.delete': 'Delete User & Revoke Devices',
+    'device.create': 'Create Logical Device',
+    'device.rename': 'Rename Logical Device',
+    'device.set_enabled': 'Toggle Logical Device',
+    'device.revoke': 'Revoke Logical Device',
+    'subscription.onboard': 'Onboard User, Device & Subscription',
+    'subscription.create': 'Create Subscription',
+    'subscription.edit': 'Edit Subscription Policy & Scope',
+    'subscription.transition': 'Change Subscription Phase',
+    'subscription.rotate_url': 'Rotate Subscription URL',
+    'subscription.rotate_credentials': 'Rotate Proxy Credentials',
+    'subscription.export': 'Verify Holder URL & Export Snapshot',
+    'subscription.delivery.import': 'Import Existing URL into Managed Vault',
+    'subscription.delivery.mode': 'Switch Subscription Custody Mode',
+    'routing.set_default': 'Update Default Routing Settings',
+    'rules.refresh': 'Refresh Pinned Five-Set Rules',
+    'rules.stage': 'Stage Operator Rule Candidate',
+    'rules.activate': 'Activate Staged Rule Candidate',
+    'rules.rollback': 'Roll Back Rule Version',
+    'federation.invite': 'Issue One-Time Federation Invitation',
+    'federation.cancel_invite': 'Cancel Federation Invitation',
+    'federation.approve': 'Approve Federation Pair',
+    'federation.revoke_pair': 'Revoke Federation Pair',
+    'federation.join': 'Join Hub Federation',
+    'federation.grant_upsert': 'Issue / Renew Endpoint Grant',
+    'endpoint.edit': 'Edit Endpoint Configuration',
+    'core.use': 'Switch Verified Proxy Core',
+    'core.rollback': 'Roll Back Proxy Core',
+    'certificate.renew': 'Run Managed ACME Renewal',
+    'certificate.schedule': 'Enable Certificate Renewal Timer',
+    'beacon.reload': 'Reload Managed Beacon',
+    'beacon.renew': 'Renew Managed Beacon Certificate',
+    'beacon.schedule': 'Enable Beacon Renewal Timer',
+    'backup.create': 'Create Settings-Only Backup',
+    'service.start': 'Start Local Service',
+    'service.stop': 'Stop Local Service',
+    'service.restart': 'Restart Local Service',
+  }
+  return (isZh ? mapZh[action] : mapEn[action]) ?? action
+}
+
+export function translatePlanSummary(raw: string, t: ConsoleMessages): string {
+  if (t.close !== '关闭' || !raw) return raw
+  let m: RegExpMatchArray | null
+  if ((m = raw.match(/^Rotate subscription download URL for (.+)$/))) return `轮换订阅 ${m[1]} 的下载链接`
+  if ((m = raw.match(/^Rotate proxy credentials for subscription (.+)$/))) return `轮换订阅 ${m[1]} 的代理连接凭据`
+  if ((m = raw.match(/^Edit subscription (.+)$/))) return `编辑订阅 ${m[1]} 的路由与端点范围`
+  if ((m = raw.match(/^Transition subscription (\S+) to (\w+)$/))) {
+    const ph = translateStatus(m[2]!.toLowerCase(), t)
+    return `将订阅 ${m[1]} 状态变更为「${ph}」`
+  }
+  if ((m = raw.match(/^Create subscription for device (.+)$/))) return `为逻辑设备 ${m[1]} 创建新订阅`
+  if ((m = raw.match(/^Onboard device with (\d+) authorized endpoint\(s\)$/))) return `接入新设备并授权 ${m[1]} 个代理端点`
+  if ((m = raw.match(/^Verify holder URL and prepare static snapshot for (.+)$/))) return `校验持有者链接并生成订阅 ${m[1]} 的静态快照`
+  if ((m = raw.match(/^Import existing subscription URL into Hub managed vault for (.+)$/))) return `将订阅 ${m[1]} 的既有链接无损导入加密托管库`
+  if ((m = raw.match(/^Set Hub default subscription delivery mode to (\S+)$/))) {
+    const label = m[1] === 'managed' ? '加密托管 (managed)' : '仅存摘要 (digest_only)'
+    return `将 Hub 默认订阅交付模式设为「${label}」`
+  }
+  if ((m = raw.match(/^Set delivery mode of subscription (\S+) to (\S+)$/))) {
+    const label = m[2] === 'managed' ? '加密托管 (managed)' : '仅存摘要 (digest_only)'
+    return `将订阅 ${m[1]} 的交付模式设为「${label}」`
+  }
+  if ((m = raw.match(/^Create user '(.+)'$/))) return `创建用户「${m[1]}」`
+  if ((m = raw.match(/^Rename user '(.+)' to '(.+)'$/))) return `将用户「${m[1]}」重命名为「${m[2]}」`
+  if ((m = raw.match(/^(Enable|Disable) user '(.+)'$/))) return `${m[1] === 'Enable' ? '启用' : '禁用'}用户「${m[2]}」`
+  if ((m = raw.match(/^Delete user '(.+)' and revoke its devices$/))) return `删除用户「${m[1]}」并撤销其名下所有设备`
+  if ((m = raw.match(/^Create device '(.+)' under user '(.+)'$/))) return `在用户「${m[2]}」名下创建设备「${m[1]}」`
+  if ((m = raw.match(/^Rename device '(.+)' to '(.+)'$/))) return `将设备「${m[1]}」重命名为「${m[2]}」`
+  if ((m = raw.match(/^(Enable|Disable) device '(.+)'$/))) return `${m[1] === 'Enable' ? '启用' : '禁用'}设备「${m[2]}」`
+  if ((m = raw.match(/^Update Hub default routing settings \((.+)\)$/))) return `更新 Hub 默认路由配置（${m[1]}）`
+  if ((m = raw.match(/^Cancel pending federation invitation (.+)$/))) return `取消待处理的联邦邀请 ${m[1]}`
+  if ((m = raw.match(/^Approve federation pair (\S+) after verifying comparison code$/))) return `核对比对码后批准联邦配对 ${m[1]}`
+  if ((m = raw.match(/^Revoke Hub-side federation pair (.+)$/))) return `撤销 Hub 侧联邦配对关系 ${m[1]}`
+  if ((m = raw.match(/^Locally revoke federation pair (.+)$/))) return `在本机撤销联邦配对关系 ${m[1]}`
+  if ((m = raw.match(/^Join Hub (\S+) at (.+)$/))) return `连接并加入远端 Hub ${m[1]}（${m[2]}）`
+  if ((m = raw.match(/^Upsert Grant for pair (\S+) \((\d+) endpoint\(s\), quota (\d+)\)$/))) return `为配对 ${m[1]} 签发/续期授权（${m[2]} 个端点，配额 ${m[3]}）`
+  if ((m = raw.match(/^Edit endpoint '(.+)' \((.+)\)$/))) return `定向编辑端点「${m[1]}」（${m[2]}）`
+  if ((m = raw.match(/^Verify and activate staged rule candidate (.+)$/))) return `核验并激活暂存规则候选 ${m[1]}`
+  const exactZh: Record<string, string> = {
+    'Refresh pinned MetaCubeX/meta-rules-dat five-set rule catalog': '刷新固定的 MetaCubeX 五集规则目录',
+    'Stage and verify operator five-set rule candidate': '暂存并校验五集规则候选包',
+    'Verify and roll back to the previous validated rule version': '核验并回退至上一已验证规则版本',
+    'Issue a short-lived one-time federation invitation for an Outpost': '为 Outpost 签发短期有效的一次性联邦配对邀请',
+    'Run managed ACME certificate renewal for Hub HTTPS listener': '对 Hub HTTPS 监听执行受管 ACME 证书续期',
+    'Install/enable user systemd renewal timer for Hub certificate': '安装并启用 Hub 证书的用户级 systemd 自动续期定时器',
+    'Create sanitized settings-only backup inside Hub private backup directory': '在 Hub 私有备份目录中生成脱敏配置备份',
+    'Run managed ACME certificate renewal for Outpost listener': '对 Outpost 监听执行受管 ACME 证书续期',
+    'Install/enable user systemd certificate renewal timer': '安装并启用用户级 systemd 证书自动续期定时器',
+    'Reload managed Beacon TLS listener': '热重载受管 Beacon TLS 监听器',
+    'Renew managed Beacon ACME certificate and reload listener': '续期受管 Beacon ACME 证书并重载监听',
+    'Install/enable user systemd renewal timer for managed Beacon': '安装并启用受管 Beacon 的用户级 systemd 续期定时器',
+    'Create sanitized settings-only backup inside Outpost private backup directory': '在 Outpost 私有备份目录中生成脱敏配置备份',
+  }
+  return exactZh[raw] ?? raw
+}
+
+export function translatePlanWarning(raw: string, t: ConsoleMessages): string {
+  if (t.close !== '关闭' || !raw) return raw
+  const mapZh: Record<string, string> = {
+    'The previous subscription URL will stop refreshing immediately. Proxy credentials remain unchanged.':
+      '原订阅链接将立即停止刷新；节点代理连接凭据保持不变，已连接的客户端不会掉线。',
+    'Old proxy credentials will be rejected for new connections; clients must refresh their subscription.':
+      '旧代理连接凭据将被拒绝新建连接，客户端需要刷新一次订阅以获取新凭据。',
+    'A one-time subscription URL will be issued through the protected delivery channel after commit.':
+      '提交成功后将通过受保护交付通道签发订阅链接（托管模式下后续也可随时安全查看或扫码）。',
+    'A one-time subscription URL will be available once after commit.':
+      '提交成功后将通过受保护交付通道返回新订阅链接。',
+    'Static YAML does not auto-refresh and contains proxy credentials; handle confidentially.':
+      '静态 YAML 快照不会自动刷新且内含代理连接凭据，请妥善保密保管。',
+    'Original URL, digest, proxy credentials, and grants remain unchanged; bearer token will be sealed with the per-instance AEAD key.':
+      '原订阅链接、摘要、代理凭据与联邦授权均保持不变；Bearer 令牌将使用实例独立 AEAD 密钥加密托管。',
+    'Changing the instance default applies to future subscriptions and never rotates existing URLs.':
+      '修改实例默认模式仅对后续新建订阅生效，绝不会自动轮换任何现有订阅链接。',
+    'Existing managed ciphertexts will be purged from the vault; existing URLs remain valid via digest.':
+      '保险库中已有的托管密文将被清除；客户端手中的既有订阅链接仍可通过摘要正常使用。',
+    'Switching to digest_only removes the sealed URL from Hub vault; existing URL continues working via digest.':
+      '切换为仅存摘要将从 Hub 托管库移除加密链接，原有订阅链接仍可继续正常刷新使用。',
+    'Switching to managed without an existing sealed URL marks delivery status as missing until imported or explicitly rotated; no URL is rotated automatically.':
+      '切换为加密托管不会自动轮换现有链接；无损导入原链接或手动轮换一次后即可随时查看与扫码。',
+    'Disabling a user denies new subscriptions and proxy credentials for all of their devices.':
+      '禁用用户将停止其名下所有设备的新订阅刷新与新代理连接授权。',
+    'Revocation denies new proxy connections; existing active streams may continue until closed.':
+      '撤销后将拒绝新建代理连接；当前已建立的活跃连接将在关闭后终止。',
+    'Revocation blocks new proxy connections; existing active streams may continue until closed.':
+      '撤销后将阻断新建代理连接；当前已建立的活跃连接将在关闭后终止。',
+    'If an Outpost is offline, deletion remains pending until revocation is confirmed.':
+      '若有 Outpost 处于离线状态，删除操作将保持待确认直至离线节点上线完成撤销收敛。',
+    'Offline Outposts converge revocation once contact resumes.':
+      '离线 Outpost 将在恢复联邦心跳后自动收敛撤销状态。',
+    'Clearing endpoint scope removes all proxy nodes from this subscription.':
+      '清空端点范围将移除该订阅下的全部代理节点。',
+    'Default policy/mode apply to new subscriptions; Hub default group naming preset applies immediately on next subscription fetch for subscriptions without an explicit override (zero URL or credential rotation).':
+      '默认路由策略/模式作用于新建订阅；默认代理组名称风格对未单独覆盖的订阅在下次客户端刷新订阅时立即生效（零链接与零凭据轮换）。',
+    'Failed fetches or hash mismatches preserve the current last-good rule set.':
+      '若拉取失败或哈希校验不匹配，系统将自动保留当前已验证的正常规则集。',
+    'Staging validates all five hashes without activating them.':
+      '暂存仅校验全部五个规则集的哈希完整性，不会立即激活生效。',
+    'The invitation token is delivered once via protected delivery and expires automatically.':
+      '一次性邀请令牌将在提交后通过受保护交付通道展示，到期自动失效。',
+    'Approval only confirms Hub-side pairing; the Outpost must independently grant endpoints.':
+      '批准仅完成 Hub 侧配对确认，Outpost 侧仍须独立签发端点授权 (Grant)。',
+    'Revoking a pair removes all its endpoints from subscriptions; offline Outposts converge on next sync.':
+      '撤销配对将从所有订阅中移除该节点端点；离线 Outpost 将在下次同步时收敛。',
+    'Outpost will initiate pairing; Hub must still approve the comparison code and Outpost must explicitly issue a Grant.':
+      'Outpost 将发起配对请求；随后仍需在 Hub 侧核对比对码批准，并在 Outpost 侧显式签发端点 Grant。',
+    'All proxy authorizations for this Hub will be revoked locally immediately; other Hub relationships are unaffected.':
+      '该 Hub 关联的所有代理授权将在本机立即撤销，其他已配对 Hub 不受影响。',
+    'Neighbor endpoints keep their running core processes and PIDs undisturbed.':
+      '相邻端点的代理核心进程与 PID 保持原样运行，不受影响。',
+    'Only the targeted endpoint core restarts; neighbor protocol cores keep running.':
+      '仅重启目标协议的代理核心进程，相邻协议核心继续正常服务。',
+    'Only the targeted endpoint core restarts; neighbor protocol cores remain unaffected.':
+      '仅回退并重启目标协议核心进程，相邻协议核心不受影响。',
+    'External PEM certificates cannot be renewed automatically and remain untouched.':
+      '外部手动导入的 PEM 证书不会自动续期，将保持原样不变。',
+    'External PEM certificates remain untouched; Hysteria2 reloads without disturbing Xray.':
+      '外部 PEM 证书保持不变；Hysteria2 热重载证书不会打断 Xray 运行。',
+    'Backup excludes TLS private keys, tokens, and federation secrets. Restore remains a controlled CLI workflow.':
+      '备份文件已脱敏排除 TLS 私钥、令牌与联邦密钥；恢复操作按安全边界保留在原生受控 CLI 执行。',
+    'Backup excludes TLS private keys and federation secrets. Restore remains a controlled CLI workflow.':
+      '备份文件已脱敏排除 TLS 私钥与联邦密钥；恢复操作按安全边界保留在原生受控 CLI 执行。',
+  }
+  return mapZh[raw] ?? raw
 }

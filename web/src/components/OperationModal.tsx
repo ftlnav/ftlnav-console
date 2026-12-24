@@ -1,7 +1,13 @@
-import QRCode from 'qrcode'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Copy, Download, Eye, RefreshCw, ShieldAlert } from 'lucide-react'
-import { Modal, StatusBadge } from '@dashboard-collections/framework/overlays'
+import { CheckCircle2, Download, Eye, RefreshCw } from 'lucide-react'
+import { QRDisplay, SecretReveal } from '@dashboard-collections/framework/delivery'
+import {
+  Callout,
+  CheckboxField,
+  Modal,
+  PlanSummaryList,
+  StatusBadge,
+} from '@dashboard-collections/framework/overlays'
 import {
   api,
   ApiError,
@@ -9,7 +15,13 @@ import {
   type OperationPlan,
   type OperationRecord,
 } from '../api/client.ts'
-import { translateStatus, type ConsoleMessages } from '../i18n/messages.ts'
+import {
+  translateActionSlug,
+  translatePlanSummary,
+  translatePlanWarning,
+  translateStatus,
+  type ConsoleMessages,
+} from '../i18n/messages.ts'
 
 export interface PendingOperationRequest {
   alias: string
@@ -44,11 +56,10 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
   const [operation, setOperation] = useState<OperationRecord | null>(null)
   const [delivery, setDelivery] = useState<DeliveryPayload | null>(null)
   const [deliveryLoading, setDeliveryLoading] = useState(false)
-  const [qrDataUrl, setQrDataUrl] = useState<string>('')
   const [deliveryCleared, setDeliveryCleared] = useState(false)
-  const [copiedField, setCopiedField] = useState('')
   const deliveryAbortRef = useRef<AbortController | null>(null)
   const deliveryGenRef = useRef(0)
+  const planGenRef = useRef(0)
 
   const abortAndClearDelivery = useCallback((markCleared = true) => {
     deliveryGenRef.current += 1
@@ -58,59 +69,63 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
     }
     setDeliveryLoading(false)
     setDelivery(null)
-    setQrDataUrl('')
     if (markCleared) setDeliveryCleared(true)
   }, [])
 
+  const runPlan = useCallback(
+    (req: PendingOperationRequest, ignoreRevisionGuard = false) => {
+      const gen = ++planGenRef.current
+      setPhase('planning')
+      setPlan(null)
+      setConfirmed(false)
+      setErrorCode('')
+      setErrorText('')
+      setIsConflict(false)
+      setIsOutcomeUnknown(false)
+      setIsNotSent(false)
+      setReadingBack(false)
+      setReadBackNote('')
+      setOperation(null)
+      abortAndClearDelivery(false)
+      setDeliveryCleared(false)
+
+      void api
+        .planOperation(req.alias, {
+          action: req.action,
+          resource_id: req.resourceId,
+          if_revision: ignoreRevisionGuard ? undefined : req.ifRevision,
+          if_digest: ignoreRevisionGuard ? undefined : req.ifDigest,
+          payload: req.payload ?? {},
+        })
+        .then(res => {
+          if (planGenRef.current !== gen) return
+          setPlan(res.plan)
+          setIdempotencyKey(res.idempotency_key)
+          setPhase('preview')
+        })
+        .catch(err => {
+          if (planGenRef.current !== gen) return
+          if (err instanceof ApiError) {
+            setIsConflict(err.code === 'revision_conflict' || err.code === 'plan_expired')
+            setIsNotSent(err.notSent)
+            setErrorCode(err.code)
+            setErrorText(err.message)
+          } else {
+            setErrorText(String(err))
+          }
+          setPhase('error')
+        })
+    },
+    [abortAndClearDelivery],
+  )
+
   useEffect(() => {
     if (!request) return
-    let cancelled = false
-    setPhase('planning')
-    setPlan(null)
-    setConfirmed(false)
-    setErrorCode('')
-    setErrorText('')
-    setIsConflict(false)
-    setIsOutcomeUnknown(false)
-    setIsNotSent(false)
-    setReadingBack(false)
-    setReadBackNote('')
-    setOperation(null)
-    abortAndClearDelivery(false)
-    setDeliveryCleared(false)
-    setCopiedField('')
-
-    void api
-      .planOperation(request.alias, {
-        action: request.action,
-        resource_id: request.resourceId,
-        if_revision: request.ifRevision,
-        if_digest: request.ifDigest,
-        payload: request.payload ?? {},
-      })
-      .then(res => {
-        if (cancelled) return
-        setPlan(res.plan)
-        setIdempotencyKey(res.idempotency_key)
-        setPhase('preview')
-      })
-      .catch(err => {
-        if (cancelled) return
-        if (err instanceof ApiError) {
-          setIsConflict(err.code === 'revision_conflict')
-          setIsNotSent(err.notSent)
-          setErrorCode(err.code)
-          setErrorText(err.message)
-        } else {
-          setErrorText(String(err))
-        }
-        setPhase('error')
-      })
-
+    runPlan(request, false)
     return () => {
-      cancelled = true
+      planGenRef.current += 1
     }
-  }, [request])
+  }, [request, runPlan])
 
   // Auto-clear AND abort pending one-time delivery reveal on window blur, visibilitychange, or 60s timer (P0-04 / R05).
   useEffect(() => {
@@ -138,6 +153,11 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
   const handleClose = () => {
     abortAndClearDelivery(false)
     onClose()
+  }
+
+  const handleReplan = () => {
+    onRefreshState?.()
+    runPlan(request, true)
   }
 
   const handleCommit = async () => {
@@ -220,28 +240,6 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
       if (ctrl.signal.aborted || deliveryGenRef.current !== gen) return
       setDelivery(res.delivery)
       setDeliveryCleared(false)
-      const qrSource =
-        typeof res.delivery.content.url === 'string'
-          ? res.delivery.content.url
-          : typeof res.delivery.content.invitation === 'string'
-            ? JSON.stringify({
-                hub_id: res.delivery.content.hub_id,
-                origin: res.delivery.content.origin,
-                invitation: res.delivery.content.invitation,
-              })
-            : ''
-      if (qrSource) {
-        try {
-          const dataUrl = await QRCode.toDataURL(qrSource, { width: 220, margin: 4 })
-          if (!ctrl.signal.aborted && deliveryGenRef.current === gen) {
-            setQrDataUrl(dataUrl)
-          }
-        } catch {
-          if (!ctrl.signal.aborted && deliveryGenRef.current === gen) {
-            setQrDataUrl('')
-          }
-        }
-      }
     } catch (err) {
       if (ctrl.signal.aborted || deliveryGenRef.current !== gen) return
       setErrorText(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
@@ -249,16 +247,6 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
     } finally {
       if (deliveryAbortRef.current === ctrl) deliveryAbortRef.current = null
       if (deliveryGenRef.current === gen) setDeliveryLoading(false)
-    }
-  }
-
-  const handleCopy = async (label: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopiedField(label)
-      window.setTimeout(() => setCopiedField(''), 1800)
-    } catch {
-      // Clipboard unavailable in some sandboxed contexts.
     }
   }
 
@@ -272,11 +260,29 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
     URL.revokeObjectURL(url)
   }
 
+  const qrSource = delivery
+    ? typeof delivery.content.url === 'string'
+      ? delivery.content.url
+      : typeof delivery.content.invitation === 'string'
+        ? JSON.stringify({
+            hub_id: delivery.content.hub_id,
+            origin: delivery.content.origin,
+            invitation: delivery.content.invitation,
+          })
+        : ''
+    : ''
+
+  const actionLabel = translateActionSlug(request.action, t)
+  const subtitle =
+    actionLabel !== request.action
+      ? `${request.alias} · ${actionLabel} (${request.action})`
+      : `${request.alias} · ${request.action}`
+
   return (
     <Modal
       open={Boolean(request)}
       title={request.title}
-      subtitle={`${request.alias} · ${request.action}`}
+      subtitle={subtitle}
       onClose={phase === 'committing' ? undefined : handleClose}
       closeOnEscape={phase !== 'committing'}
       closeOnBackdrop={phase !== 'committing'}
@@ -302,6 +308,16 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
           )}
           {(phase === 'error' || phase === 'done') && (
             <>
+              {phase === 'error' && isConflict && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={handleReplan}
+                  data-testid="operation-replan-btn"
+                >
+                  <RefreshCw size={14} /> {t.replanBtn}
+                </button>
+              )}
               {isOutcomeUnknown && (
                 <button
                   type="button"
@@ -321,67 +337,83 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
         </>
       }
     >
-      <div className="operation-modal-body" data-testid="operation-modal">
-        {phase === 'planning' && <p role="status">{t.planning}</p>}
+      <div className="dc-modal-stack" data-testid="operation-modal">
+        {phase === 'planning' && <p className="muted-text" role="status">{t.planning}</p>}
 
-        {phase === 'committing' && <p role="status">{t.committing}</p>}
+        {phase === 'committing' && <p className="muted-text" role="status">{t.committing}</p>}
 
         {phase === 'preview' && plan && (
-          <div className="plan-preview">
-            {plan.high_risk && (
-              <div className="alert-box danger" role="alert">
-                <ShieldAlert size={16} /> <strong>{t.highRiskLabel}</strong>
-              </div>
-            )}
-            <dl className="kv-list">
-              <div><dt>{t.impactSummary}</dt><dd>{plan.impact.summary}</dd></div>
-              <div><dt>{t.affectedObjects}</dt><dd>{plan.impact.affected_objects.join(', ') || '—'}</dd></div>
-              <div><dt>{t.affectsConnections}</dt><dd>{plan.impact.affects_connections ? t.yes : t.no}</dd></div>
-              <div><dt>{t.requiresRestart}</dt><dd>{plan.impact.requires_restart ? t.yes : t.no}</dd></div>
-              <div><dt>{t.revision}</dt><dd><code>{plan.expected_revision}</code></dd></div>
-            </dl>
+          <>
+            {plan.high_risk && <Callout tone="critical" title={t.highRiskLabel} />}
+
+            <PlanSummaryList
+              testId="operation-plan-summary"
+              rows={[
+                {
+                  id: 'summary',
+                  label: t.impactSummary,
+                  value: translatePlanSummary(plan.impact.summary, t),
+                },
+                {
+                  id: 'objects',
+                  label: t.affectedObjects,
+                  value: plan.impact.affected_objects.join(', ') || '—',
+                  mono: true,
+                },
+                {
+                  id: 'connections',
+                  label: t.affectsConnections,
+                  value: plan.impact.affects_connections ? t.yes : t.no,
+                },
+                {
+                  id: 'restart',
+                  label: t.requiresRestart,
+                  value: plan.impact.requires_restart ? t.yes : t.no,
+                },
+                {
+                  id: 'revision',
+                  label: t.revision,
+                  value: plan.expected_revision,
+                  mono: true,
+                },
+              ]}
+            />
+
             {plan.impact.warnings.length > 0 && (
-              <div className="alert-box warn">
-                <AlertTriangle size={15} />
+              <Callout tone="warning" title={t.warnings}>
                 <ul>
-                  {plan.impact.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                  {plan.impact.warnings.map((w, i) => (
+                    <li key={i}>{translatePlanWarning(w, t)}</li>
+                  ))}
                 </ul>
-              </div>
+              </Callout>
             )}
-            <label className="confirm-checkbox">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={e => setConfirmed(e.target.checked)}
-                data-testid="operation-confirm-checkbox"
-              />
-              <span>{t.confirmCheck}</span>
-            </label>
-          </div>
+
+            <CheckboxField
+              variant="card"
+              checked={confirmed}
+              onChange={setConfirmed}
+              label={t.confirmCheck}
+              inputTestId="operation-confirm-checkbox"
+              testId="operation-confirm-field"
+            />
+          </>
         )}
 
         {phase === 'error' && (
-          <div className="operation-error" data-testid="operation-error">
+          <div className="dc-modal-stack" data-testid="operation-error">
             {isOutcomeUnknown ? (
-              <div className="alert-box warn" role="alert" data-testid="outcome-unknown-banner">
-                <AlertTriangle size={16} />
-                <div>
-                  <strong>{t.outcomeUnknownTitle}</strong>
-                  <p>{t.outcomeUnknownBody}</p>
-                </div>
-              </div>
+              <Callout tone="warning" title={t.outcomeUnknownTitle} testId="outcome-unknown-banner">
+                <p>{t.outcomeUnknownBody}</p>
+              </Callout>
             ) : isNotSent ? (
-              <div className="alert-box danger" role="alert" data-testid="commit-not-sent-banner">
-                <ShieldAlert size={16} />
-                <div>
-                  <strong>{t.commitNotSentNotice}</strong>
-                  <p>{errorText}</p>
-                </div>
-              </div>
+              <Callout tone="critical" title={t.commitNotSentNotice} testId="commit-not-sent-banner">
+                <p>{errorText}</p>
+              </Callout>
             ) : (
-              <div className="alert-box danger" role="alert">
+              <Callout tone="critical">
                 <p>{isConflict ? t.conflictRetry : errorText}</p>
-              </div>
+              </Callout>
             )}
             {errorCode && (
               <details className="dc-raw-disclosure">
@@ -394,7 +426,7 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
         )}
 
         {phase === 'done' && operation && (
-          <div className="operation-done" data-testid="operation-done">
+          <div className="dc-modal-stack" data-testid="operation-done">
             <div className="inline-actions">
               <CheckCircle2 size={18} />
               <StatusBadge
@@ -411,10 +443,11 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
             </div>
             {readBackNote && <p className="muted-text" data-testid="readback-note">{readBackNote}</p>}
             {operation.has_delivery && !delivery && !deliveryCleared && (
-              <div className="delivery-cta">
+              <div className="inline-actions">
                 <button
                   type="button"
                   className="btn primary"
+                  disabled={deliveryLoading}
                   onClick={() => void handleRevealDelivery()}
                   data-testid="reveal-delivery-btn"
                 >
@@ -424,32 +457,36 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
             )}
             {deliveryCleared && <p className="muted-text">{t.deliveryCleared}</p>}
             {delivery && (
-              <div className="delivery-secret-box" data-testid="delivery-secret-box">
-                <h3>{t.deliveryTitle}</h3>
-                <p className="muted-text">{delivery.notice}</p>
+              <div className="delivery-box" data-testid="delivery-secret-box">
+                <Callout tone="info" title={t.deliveryTitle}>
+                  <p>{delivery.notice}</p>
+                </Callout>
                 {typeof delivery.content.url === 'string' && (
-                  <div className="secret-row">
-                    <code>{delivery.content.url}</code>
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => void handleCopy('url', String(delivery.content.url))}
-                    >
-                      <Copy size={13} /> {copiedField === 'url' ? t.copied : t.copy}
-                    </button>
-                  </div>
+                  <SecretReveal
+                    label={t.deliverySubUrlLabel}
+                    value={String(delivery.content.url)}
+                    scopeKey={`op:${operation.operation_id}:url`}
+                    autoClearSec={60}
+                    clearOnBlur={false}
+                    onClear={() => abortAndClearDelivery(true)}
+                    hideLabel={t.deliveryHideClear}
+                    copyLabel={t.copy}
+                    copiedLabel={t.copied}
+                    warningNotice={t.deliveryBearerWarning}
+                  />
                 )}
                 {typeof delivery.content.invitation === 'string' && (
-                  <div className="secret-row">
-                    <code>{delivery.content.invitation}</code>
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => void handleCopy('invitation', String(delivery.content.invitation))}
-                    >
-                      <Copy size={13} /> {copiedField === 'invitation' ? t.copied : t.copy}
-                    </button>
-                  </div>
+                  <SecretReveal
+                    label={t.deliveryInvitationLabel}
+                    value={String(delivery.content.invitation)}
+                    scopeKey={`op:${operation.operation_id}:invitation`}
+                    autoClearSec={60}
+                    clearOnBlur={false}
+                    onClear={() => abortAndClearDelivery(true)}
+                    hideLabel={t.deliveryHideClear}
+                    copyLabel={t.copy}
+                    copiedLabel={t.copied}
+                  />
                 )}
                 {typeof delivery.content.yaml === 'string' && (
                   <div className="inline-actions">
@@ -463,11 +500,17 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
                     <p className="muted-text">{t.deliveryYamlNotice}</p>
                   </div>
                 )}
-                {qrDataUrl && (
-                  <div className="qr-box">
-                    <img src={qrDataUrl} alt="Subscription QR" width={180} height={180} />
-                    <p className="muted-text">{t.deliveryQrNotice}</p>
-                  </div>
+                {qrSource && (
+                  <QRDisplay
+                    value={qrSource}
+                    quietZone={4}
+                    sizePx={208}
+                    label={t.localQrAlt}
+                    downloadLabel={t.deliverySavePng}
+                    downloadFilename={`ftlnav-qr-${operation.operation_id}.png`}
+                    errorLabel={t.deliveryQrOverflowError}
+                    notice={t.deliveryQrNotice}
+                  />
                 )}
               </div>
             )}
