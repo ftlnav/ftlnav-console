@@ -738,11 +738,16 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                   action: 'subscription.delivery.mode',
                   ifRevision: revision || undefined,
                   payload: { scope: 'instance', mode: nextMode },
-                  title: `${t.deliverySwitchModeBtn} -> ${nextMode}`,
+                  title:
+                    deliveryCaps.default_mode === 'managed'
+                      ? t.deliveryModeSwitchToDigest
+                      : t.deliveryModeSwitchToManaged,
                 })
               }}
             >
-              {t.deliverySwitchModeBtn}: {deliveryCaps.default_mode === 'managed' ? 'managed -> digest_only' : 'digest_only -> managed'}
+              {deliveryCaps.default_mode === 'managed'
+                ? t.deliveryModeSwitchToDigest
+                : t.deliveryModeSwitchToManaged}
             </button>
           )}
         </div>
@@ -982,7 +987,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
           </header>
           {writable && (
             <form
-              className="inline-form"
+              className="dc-inline-form inline-form"
               onSubmit={e => {
                 e.preventDefault()
                 if (!newUserName.trim()) return
@@ -1028,7 +1033,7 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
           </header>
           {writable && (
             <form
-              className="inline-form"
+              className="dc-inline-form inline-form"
               onSubmit={e => {
                 e.preventDefault()
                 if (!newDevUserId || !newDevName.trim()) return
@@ -1383,7 +1388,13 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                 } (${String(deliverSub.published_count ?? 0)}/${String(deliverSub.expected_count ?? 0)})`}
               />
               <span className="dc-muted">
-                {instance.alias} · gen {String(deliverSub.url_generation ?? 1)} · {String(deliverSub.routing_mode ?? 'client_managed')} · {String(deliverSub.effective_group_naming_preset ?? deliverSub.group_naming_preset ?? 'minimal_en')} · {String(deliverSub.id).slice(0, 12)}
+                {instance.alias} ·{' '}
+                {t.close === '关闭'
+                  ? `${t.deliveryGenPrefix} ${String(deliverSub.url_generation ?? 1)} 代`
+                  : `${t.deliveryGenPrefix} ${String(deliverSub.url_generation ?? 1)}`}{' '}
+                · {translateStatus(String(deliverSub.routing_mode ?? 'client_managed'), t)} ·{' '}
+                {translateStatus(String(deliverSub.effective_group_naming_preset ?? deliverSub.group_naming_preset ?? 'minimal_en'), t)} ·{' '}
+                <code>{String(deliverSub.id).slice(0, 12)}</code>
               </span>
             </div>
 
