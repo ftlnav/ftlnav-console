@@ -91,6 +91,11 @@ export function App() {
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [authChecked, setAuthChecked] = useState(false)
   const [authProviders, setAuthProviders] = useState<AuthProvidersInfo | null>(null)
+  const [oidcCallbackCode, setOidcCallbackCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return ''
+    const params = new URLSearchParams(window.location.search)
+    return params.get('oidc_error') ?? ''
+  })
   const [loginError, setLoginError] = useState('')
   const [loggingIn, setLoggingIn] = useState(false)
 
@@ -202,6 +207,15 @@ export function App() {
     setPreviewTheme(undefined)
     setPreviewSkin(null)
   }, [])
+
+  useEffect(() => {
+    if (!oidcCallbackCode || typeof window === 'undefined') return
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('oidc_error')) {
+      url.searchParams.delete('oidc_error')
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+    }
+  }, [oidcCallbackCode])
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -685,6 +699,13 @@ export function App() {
   }
 
   if (!session) {
+    const oidcErrorMsg = oidcCallbackCode
+      ? oidcCallbackCode === 'oidc_access_denied'
+        ? t.authOidcErrAccessDenied
+        : oidcCallbackCode === 'oidc_invalid_state' || oidcCallbackCode === 'oidc_csrf_mismatch'
+          ? t.authOidcErrState
+          : `${t.authOidcErrGeneric} (${oidcCallbackCode})`
+      : undefined
     return (
       <AuthLoginCard
         themeStyle={themeStyle}
@@ -700,6 +721,8 @@ export function App() {
             <span>{t.brand}</span>
           </div>
         }
+        trustedOriginBadge={authProviders?.via_trusted_https ? t.authTrustedHttpsBadge : undefined}
+        oidcError={oidcErrorMsg}
         passwordConfigured={Boolean(authProviders?.password_configured)}
         localCodeEnabled={authProviders?.local_code_enabled ?? true}
         defaultPersistentDays={authProviders?.default_persistent_days ?? 14}
@@ -710,10 +733,13 @@ export function App() {
                 configured: authProviders.oidc.configured,
                 providerName: authProviders.oidc.provider_name,
                 issuer: authProviders.oidc.issuer,
+                clientId: authProviders.oidc.client_id,
+                hasClientSecret: authProviders.oidc.has_client_secret,
                 status: authProviders.oidc.status,
                 protocol: authProviders.oidc.protocol,
                 loginUrl: authProviders.oidc.login_url,
                 callbackUrl: authProviders.oidc.callback_url,
+                trustedPublicOrigin: authProviders.oidc.trusted_public_origin,
                 breakGlassGuaranteed: authProviders.oidc.break_glass_guaranteed,
               }
             : {
@@ -743,13 +769,22 @@ export function App() {
           noPasswordConfiguredHint: t.authBootstrapNote,
           oidcHeading: t.authOidcHeading,
           oidcReservedBadge: t.authOidcReservedBadge,
-          oidcActionLabel: t.authOidcActionLabel,
+          oidcEnabledBadge: t.authOidcEnabledBadge,
+          oidcActionLabel: `${t.authOidcActionLabel} (${authProviders?.oidc?.provider_name || 'Casdoor'})`,
           oidcReservedHint: t.authOidcReservedHint,
+          oidcEnabledHint: t.authOidcEnabledHint,
           oidcCallbackLabel: t.authOidcCallbackLabel,
           oidcBreakGlassHint: t.authOidcBreakGlassHint,
         }}
         onSubmitPassword={handleLoginPassword}
         onSubmitCode={handleLoginCode}
+        onStartOidc={
+          authProviders?.oidc?.enabled
+            ? () => {
+                window.location.assign(authProviders.oidc.login_url || '/api/v1/auth/oidc/login')
+              }
+            : undefined
+        }
       />
     )
   }

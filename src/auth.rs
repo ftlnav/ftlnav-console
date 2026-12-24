@@ -302,6 +302,10 @@ pub struct OidcConfig {
     pub issuer: Option<String>,
     #[serde(default)]
     pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret_file: Option<String>,
     #[serde(default)]
     pub redirect_uri: Option<String>,
     #[serde(default = "default_oidc_scopes")]
@@ -309,7 +313,50 @@ pub struct OidcConfig {
     #[serde(default)]
     pub allowed_subjects: Vec<String>,
     #[serde(default)]
+    pub allowed_users: Vec<String>,
+    #[serde(default)]
     pub allowed_roles: Vec<String>,
+    #[serde(default)]
+    pub readonly_roles: Vec<String>,
+}
+
+impl OidcConfig {
+    pub fn has_any_allowlist(&self) -> bool {
+        self.allowed_subjects.iter().any(|s| !s.trim().is_empty())
+            || self.allowed_users.iter().any(|s| !s.trim().is_empty())
+            || self.allowed_roles.iter().any(|s| !s.trim().is_empty())
+            || self.readonly_roles.iter().any(|s| !s.trim().is_empty())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OidcConfigUpdate {
+    pub enabled: bool,
+    #[serde(default = "default_oidc_provider_name")]
+    pub provider_name: String,
+    #[serde(default)]
+    pub issuer: Option<String>,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub client_secret: Option<String>,
+    #[serde(default)]
+    pub client_secret_file: Option<String>,
+    #[serde(default)]
+    pub clear_client_secret: bool,
+    #[serde(default)]
+    pub redirect_uri: Option<String>,
+    #[serde(default = "default_oidc_scopes")]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub allowed_subjects: Vec<String>,
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+    #[serde(default)]
+    pub allowed_roles: Vec<String>,
+    #[serde(default)]
+    pub readonly_roles: Vec<String>,
 }
 
 fn default_oidc_provider_name() -> String {
@@ -327,10 +374,14 @@ impl Default for OidcConfig {
             provider_name: default_oidc_provider_name(),
             issuer: None,
             client_id: None,
+            client_secret: None,
+            client_secret_file: None,
             redirect_uri: None,
             scopes: default_oidc_scopes(),
             allowed_subjects: Vec::new(),
+            allowed_users: Vec::new(),
             allowed_roles: Vec::new(),
+            readonly_roles: Vec::new(),
         }
     }
 }
@@ -541,7 +592,152 @@ impl AuthStore {
         Err("invalid_credentials")
     }
 
-    pub fn oidc_public_status(&mut self) -> Value {
+    pub fn oidc_config(&mut self) -> OidcConfig {
+        self.reload_if_changed();
+        self.data.oidc.clone()
+    }
+
+    pub fn resolve_oidc_client_secret(&mut self) -> Result<Option<String>> {
+        self.reload_if_changed();
+        if let Some(secret_path) = self
+            .data
+            .oidc
+            .client_secret_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = fs::symlink_metadata(secret_path).context("read oidc client_secret_file")?;
+            ensure!(
+                meta.is_file() && meta.mode() & 0o077 == 0,
+                "oidc client_secret_file must be a regular file with 0600 permissions"
+            );
+            let raw = fs::read_to_string(secret_path).context("read oidc client_secret_file")?;
+            let trimmed = raw.trim_end_matches(['\r', '\n']).to_owned();
+            ensure!(!trimmed.is_empty(), "oidc client_secret_file is empty");
+            return Ok(Some(trimmed));
+        }
+        Ok(self
+            .data
+            .oidc
+            .client_secret
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned))
+    }
+
+    pub fn set_oidc_config(
+        &mut self,
+        update: OidcConfigUpdate,
+        trusted_public_origin: Option<&str>,
+    ) -> Result<Value> {
+        self.reload_if_changed();
+        let clean_opt = |v: Option<String>| -> Option<String> {
+            v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+        };
+        let clean_vec = |items: Vec<String>| -> Vec<String> {
+            items
+                .into_iter()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+
+        let issuer = match clean_opt(update.issuer) {
+            Some(raw) => Some(crate::oidc::validate_oidc_issuer(&raw)?),
+            None => None,
+        };
+        let client_id = clean_opt(update.client_id);
+        if let Some(cid) = client_id.as_deref() {
+            ensure!(
+                cid.len() <= 128 && !cid.chars().any(char::is_control),
+                "invalid OIDC client_id"
+            );
+        }
+        let redirect_uri = match clean_opt(update.redirect_uri) {
+            Some(raw) => Some(crate::oidc::validate_redirect_uri(&raw)?),
+            None => None,
+        };
+        let provider_name = {
+            let trimmed = update.provider_name.trim();
+            if trimmed.is_empty() {
+                "Casdoor".to_owned()
+            } else {
+                ensure!(
+                    trimmed.len() <= 48 && !trimmed.chars().any(char::is_control),
+                    "provider_name must be <= 48 printable characters"
+                );
+                trimmed.to_owned()
+            }
+        };
+        let mut scopes = clean_vec(update.scopes);
+        if scopes.is_empty() {
+            scopes = default_oidc_scopes();
+        }
+        if !scopes.iter().any(|s| s == "openid") {
+            scopes.insert(0, "openid".into());
+        }
+
+        let next_secret = if update.clear_client_secret {
+            None
+        } else if let Some(sec) = update.client_secret.filter(|s| !s.is_empty()) {
+            ensure!(
+                sec.len() <= 512 && !sec.chars().any(char::is_control),
+                "invalid client_secret"
+            );
+            Some(sec)
+        } else {
+            self.data.oidc.client_secret.clone()
+        };
+
+        let next_secret_file = if update.clear_client_secret {
+            None
+        } else if update.client_secret_file.is_some() {
+            clean_opt(update.client_secret_file)
+        } else {
+            self.data.oidc.client_secret_file.clone()
+        };
+
+        let candidate = OidcConfig {
+            enabled: update.enabled,
+            provider_name,
+            issuer,
+            client_id,
+            client_secret: next_secret,
+            client_secret_file: next_secret_file,
+            redirect_uri,
+            scopes,
+            allowed_subjects: clean_vec(update.allowed_subjects),
+            allowed_users: clean_vec(update.allowed_users),
+            allowed_roles: clean_vec(update.allowed_roles),
+            readonly_roles: clean_vec(update.readonly_roles),
+        };
+
+        if candidate.enabled {
+            ensure!(
+                candidate.issuer.is_some() && candidate.client_id.is_some(),
+                "issuer and client_id are required when enabling OIDC"
+            );
+            ensure!(
+                candidate.has_any_allowlist(),
+                "at least one allowed user, subject, or role is required when enabling OIDC (deny-by-default)"
+            );
+        }
+
+        self.data.oidc = candidate;
+        self.persist()?;
+        Ok(self.oidc_public_status(trusted_public_origin))
+    }
+
+    pub fn disable_oidc(&mut self, trusted_public_origin: Option<&str>) -> Result<Value> {
+        self.reload_if_changed();
+        self.data.oidc.enabled = false;
+        self.persist()?;
+        Ok(self.oidc_public_status(trusted_public_origin))
+    }
+
+    pub fn oidc_public_status(&mut self, trusted_public_origin: Option<&str>) -> Value {
         self.reload_if_changed();
         let oidc = &self.data.oidc;
         let configured = oidc.issuer.as_deref().is_some_and(|v| !v.trim().is_empty())
@@ -549,22 +745,37 @@ impl AuthStore {
                 .client_id
                 .as_deref()
                 .is_some_and(|v| !v.trim().is_empty());
-        let status = if configured {
-            "reserved_not_implemented"
+        let has_secret = oidc.client_secret.as_deref().is_some_and(|s| !s.is_empty())
+            || oidc
+                .client_secret_file
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+        let enabled = oidc.enabled && configured && oidc.has_any_allowlist();
+        let status = if enabled {
+            "enabled"
+        } else if configured {
+            "disabled_configured"
         } else {
             "reserved_not_configured"
         };
         json!({
-            "enabled": false,
+            "enabled": enabled,
             "configured": configured,
             "provider_name": oidc.provider_name,
             "issuer": oidc.issuer,
+            "client_id": oidc.client_id,
+            "has_client_secret": has_secret,
             "redirect_uri": oidc.redirect_uri,
             "scopes": oidc.scopes,
+            "allowed_subjects": oidc.allowed_subjects,
+            "allowed_users": oidc.allowed_users,
+            "allowed_roles": oidc.allowed_roles,
+            "readonly_roles": oidc.readonly_roles,
             "status": status,
             "protocol": "oidc_authorization_code_pkce",
             "login_url": "/api/v1/auth/oidc/login",
             "callback_url": "/api/v1/auth/oidc/callback",
+            "trusted_public_origin": trusted_public_origin,
             "break_glass_guaranteed": true,
         })
     }
@@ -668,7 +879,7 @@ mod tests {
         assert_eq!(user, "jerry");
         assert_eq!(role, Role::Admin);
 
-        let oidc = reloaded.oidc_public_status();
+        let oidc = reloaded.oidc_public_status(None);
         assert_eq!(oidc["enabled"], false);
         assert_eq!(oidc["status"], "reserved_not_configured");
         assert_eq!(oidc["callback_url"], "/api/v1/auth/oidc/callback");

@@ -4,6 +4,7 @@ mod assets;
 mod audit;
 mod auth;
 mod lifecycle;
+mod oidc;
 mod registry;
 mod session;
 mod sse;
@@ -13,12 +14,14 @@ use crate::{
     appearance::{PreferenceStore, validate_skin},
     assets::{harden, serve_embedded},
     audit::{AuditEntry, AuditLog, utc_now},
-    auth::{AuthStore, parse_role},
+    auth::{AuthStore, OidcConfigUpdate, parse_role},
+    oidc::{OIDC_FLOW_COOKIE, OIDC_FLOW_TTL, OidcRuntime},
     registry::{Instance, MAX_INSTANCES, parse_declared, resolve_console_state_dir},
     session::{
         LoginState, PERSISTENT_SESSION_DAYS, PERSISTENT_SESSION_LIFE, Role, SESSION_LIFE,
-        SHORT_PASSWORD_SESSION_LIFE, SessionRecord, SessionStore, csrf_ok, headers_ok, local_host,
-        now_unix_secs, random_hex, session_cookie,
+        SHORT_PASSWORD_SESSION_LIFE, SessionRecord, SessionStore, TrustedPublicOrigin,
+        VerifiedOrigin, check_request_headers, csrf_ok, format_session_cookie, local_host,
+        now_unix_secs, oidc_flow_cookie, parse_trusted_public_origin, random_hex, session_cookie,
     },
     sse::{
         MAX_CONN_QUEUE_BYTES, SseManager, conn_queue_capacity, create_bounded_stream,
@@ -67,6 +70,10 @@ struct Options {
     /// Disable all write actions globally (read-only mode).
     #[arg(long = "read-only")]
     read_only: bool,
+    /// Optional trusted HTTPS origin forwarded by a local reverse proxy (e.g. https://console-lax.outerrim.top).
+    /// Console still binds loopback only and preserves local 127.0.0.1 break-glass access.
+    #[arg(long = "trusted-public-origin", global = true)]
+    trusted_public_origin: Option<String>,
     #[command(subcommand)]
     command: Option<ConsoleCommand>,
 }
@@ -99,8 +106,37 @@ enum AuthCliAction {
         #[arg(long)]
         username: String,
     },
-    /// Inspect reserved OIDC (Casdoor) provider metadata and callback endpoints.
+    /// Inspect OIDC (Casdoor) provider configuration and callback endpoints.
     OidcStatus,
+    /// Configure and optionally enable standard OIDC (Casdoor) SSO with deny-by-default allowlist.
+    ConfigureOidc {
+        #[arg(long)]
+        issuer: String,
+        #[arg(long = "client-id")]
+        client_id: String,
+        #[arg(long = "provider-name", default_value = "Casdoor")]
+        provider_name: String,
+        #[arg(long = "redirect-uri")]
+        redirect_uri: Option<String>,
+        #[arg(long = "allow-user")]
+        allow_users: Vec<String>,
+        #[arg(long = "allow-subject")]
+        allow_subjects: Vec<String>,
+        #[arg(long = "allow-role")]
+        allow_roles: Vec<String>,
+        #[arg(long = "readonly-role")]
+        readonly_roles: Vec<String>,
+        /// Read OIDC client_secret from stdin (first line).
+        #[arg(long = "client-secret-stdin")]
+        client_secret_stdin: bool,
+        /// Path to a 0600 file containing OIDC client_secret.
+        #[arg(long = "client-secret-file")]
+        client_secret_file: Option<String>,
+        #[arg(long)]
+        enable: bool,
+    },
+    /// Disable OIDC SSO immediately while retaining saved OIDC metadata.
+    DisableOidc,
     /// Revoke all persisted Console browser sessions immediately.
     RevokeSessions,
 }
@@ -120,9 +156,11 @@ struct LocalPlan {
 struct Shared {
     instances: BTreeMap<String, Instance>,
     authority: String,
+    trusted_public: Option<TrustedPublicOrigin>,
     read_only_global: bool,
     login: Arc<Mutex<LoginState>>,
     auth: Arc<Mutex<AuthStore>>,
+    oidc_runtime: Arc<OidcRuntime>,
     sessions: Arc<Mutex<SessionStore>>,
     preferences: Arc<Mutex<PreferenceStore>>,
     audit: Arc<Mutex<AuditLog>>,
@@ -194,6 +232,19 @@ fn map_v2_error(request_id: &str, err: V2Error) -> Response {
     )
 }
 
+fn verify_request_origin(
+    state: &Shared,
+    headers: &HeaderMap,
+    method: &Method,
+) -> Option<VerifiedOrigin> {
+    check_request_headers(
+        headers,
+        &state.authority,
+        state.trusted_public.as_ref(),
+        method,
+    )
+}
+
 async fn require_session(
     state: &Shared,
     headers: &HeaderMap,
@@ -202,12 +253,12 @@ async fn require_session(
     require_write: bool,
     req_id: &str,
 ) -> std::result::Result<SessionRecord, Response> {
-    if !headers_ok(headers, &state.authority, method) {
+    if verify_request_origin(state, headers, method).is_none() {
         return Err(json_err(
             StatusCode::FORBIDDEN,
             req_id,
             "invalid_origin",
-            "request Host or Origin does not match local loopback origin",
+            "request Host or Origin does not match local loopback or configured trusted HTTPS origin",
         ));
     }
     let mut sessions = state.sessions.lock().await;
@@ -258,7 +309,7 @@ fn get_instance<'a>(
 
 async fn static_handler(State(state): State<Shared>, headers: HeaderMap, uri: Uri) -> Response {
     let req_id = new_request_id();
-    if !headers_ok(&headers, &state.authority, &Method::GET) {
+    if verify_request_origin(&state, &headers, &Method::GET).is_none() {
         return json_err(
             StatusCode::FORBIDDEN,
             &req_id,
@@ -320,19 +371,33 @@ struct SetPasswordBody {
     role: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+struct OidcCallbackQuery {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn trusted_origin_str(state: &Shared) -> Option<&str> {
+    state.trusted_public.as_ref().map(|tp| tp.origin.as_str())
+}
+
 async fn auth_providers(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let req_id = new_request_id();
-    if !headers_ok(&headers, &state.authority, &Method::GET) {
+    let Some(verified) = verify_request_origin(&state, &headers, &Method::GET) else {
         return json_err(
             StatusCode::FORBIDDEN,
             &req_id,
             "invalid_origin",
-            "request Host or Origin does not match local loopback origin",
+            "request Host or Origin does not match local loopback or configured trusted HTTPS origin",
         );
-    }
+    };
     let mut auth = state.auth.lock().await;
     let password_configured = auth.has_users();
-    let oidc = auth.oidc_public_status();
+    let oidc = auth.oidc_public_status(trusted_origin_str(&state));
     json_ok(
         &req_id,
         json!({
@@ -340,6 +405,8 @@ async fn auth_providers(State(state): State<Shared>, headers: HeaderMap) -> Resp
             "local_code_enabled": true,
             "session_persistence": true,
             "default_persistent_days": PERSISTENT_SESSION_DAYS,
+            "via_trusted_https": verified.is_https(),
+            "trusted_public_origin": trusted_origin_str(&state),
             "oidc": oidc,
             "console_version": env!("CARGO_PKG_VERSION"),
         }),
@@ -354,7 +421,7 @@ async fn auth_users_list(State(state): State<Shared>, headers: HeaderMap) -> Res
     }
     let mut auth = state.auth.lock().await;
     let users = auth.list_users();
-    let oidc = auth.oidc_public_status();
+    let oidc = auth.oidc_public_status(trusted_origin_str(&state));
     let config_path = auth.path().display().to_string();
     json_ok(
         &req_id,
@@ -443,30 +510,304 @@ async fn auth_set_password(
     }
 }
 
-async fn auth_oidc_reserved(State(state): State<Shared>, headers: HeaderMap) -> Response {
+async fn auth_configure_oidc(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Json(body): Json<OidcConfigUpdate>,
+) -> Response {
     let req_id = new_request_id();
-    if !headers_ok(&headers, &state.authority, &Method::GET) {
+    let rec = match require_session(&state, &headers, &Method::PUT, true, true, &req_id).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let mut auth = state.auth.lock().await;
+    match auth.set_oidc_config(body, trusted_origin_str(&state)) {
+        Ok(oidc_status) => {
+            drop(auth);
+            let enabled = oidc_status["enabled"].as_bool().unwrap_or(false);
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: rec.actor_id,
+                alias: "_console".into(),
+                instance_id: "console".into(),
+                action: "auth.configure_oidc".into(),
+                plan_id: None,
+                operation_id: None,
+                revision_before: None,
+                revision_after: None,
+                outcome: if enabled {
+                    "enabled".into()
+                } else {
+                    "saved_disabled".into()
+                },
+                error_code: None,
+            });
+            json_ok(&req_id, json!({ "oidc": oidc_status }))
+        }
+        Err(err) => json_err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &req_id,
+            "validation_failed",
+            &err.to_string(),
+        ),
+    }
+}
+
+fn oidc_clear_flow_cookie(is_https: bool) -> HeaderValue {
+    if is_https {
+        HeaderValue::from_static(
+            "ftlnav_oidc_flow=; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth/oidc/callback; Max-Age=0",
+        )
+    } else {
+        HeaderValue::from_static(
+            "ftlnav_oidc_flow=; HttpOnly; SameSite=Lax; Path=/api/v1/auth/oidc/callback; Max-Age=0",
+        )
+    }
+}
+
+fn oidc_html_landing(target: &str, is_https: bool, session_cookie_val: Option<String>) -> Response {
+    let html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={target}\"><title>FTL Nav Console</title></head><body><p><a href=\"{target}\">Continue to FTL Nav Console</a></p></body></html>"
+    );
+    let mut resp = harden(
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            html,
+        )
+            .into_response(),
+        false,
+    );
+    resp.headers_mut()
+        .append(header::SET_COOKIE, oidc_clear_flow_cookie(is_https));
+    if let Some(sc) = session_cookie_val
+        && let Ok(hv) = HeaderValue::from_str(&sc)
+    {
+        resp.headers_mut().append(header::SET_COOKIE, hv);
+    }
+    resp
+}
+
+async fn auth_oidc_login(State(state): State<Shared>, headers: HeaderMap) -> Response {
+    let req_id = new_request_id();
+    let Some(verified) = verify_request_origin(&state, &headers, &Method::GET) else {
         return json_err(
             StatusCode::FORBIDDEN,
             &req_id,
             "invalid_origin",
-            "request Host or Origin does not match local loopback origin",
+            "request Host or Origin does not match local loopback or configured trusted HTTPS origin",
+        );
+    };
+    let (cfg, oidc_pub) = {
+        let mut auth = state.auth.lock().await;
+        (
+            auth.oidc_config(),
+            auth.oidc_public_status(trusted_origin_str(&state)),
+        )
+    };
+    if !cfg.enabled {
+        return harden(
+            (
+                StatusCode::NOT_IMPLEMENTED,
+                Json(json!({
+                    "request_id": req_id,
+                    "error": "oidc_not_enabled",
+                    "message": "OIDC / Casdoor SSO is not enabled yet; configure OIDC in Settings or use local password / one-time break-glass code",
+                    "oidc": oidc_pub,
+                })),
+            )
+                .into_response(),
+            false,
         );
     }
-    let oidc = state.auth.lock().await.oidc_public_status();
-    harden(
+    let default_redirect = match (verified, state.trusted_public.as_ref()) {
+        (VerifiedOrigin::TrustedHttps, Some(tp)) => {
+            format!("{}/api/v1/auth/oidc/callback", tp.origin)
+        }
+        _ => format!("http://{}/api/v1/auth/oidc/callback", state.authority),
+    };
+    match state
+        .oidc_runtime
+        .start_login(&cfg, &default_redirect)
+        .await
+    {
+        Ok(started) => {
+            let secure_flag = if verified.is_https() { "; Secure" } else { "" };
+            let flow_cookie = format!(
+                "{OIDC_FLOW_COOKIE}={}; HttpOnly{secure_flag}; SameSite=Lax; Path=/api/v1/auth/oidc/callback; Max-Age={}",
+                started.flow_id,
+                OIDC_FLOW_TTL.as_secs()
+            );
+            let mut resp = harden(StatusCode::FOUND.into_response(), false);
+            if let Ok(loc) = HeaderValue::from_str(&started.authorization_url) {
+                resp.headers_mut().insert(header::LOCATION, loc);
+            }
+            if let Ok(ck) = HeaderValue::from_str(&flow_cookie) {
+                resp.headers_mut().insert(header::SET_COOKIE, ck);
+            }
+            resp
+        }
+        Err(err) => json_err(
+            StatusCode::BAD_GATEWAY,
+            &req_id,
+            err.code(),
+            &err.safe_message(),
+        ),
+    }
+}
+
+async fn auth_oidc_callback(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Query(q): Query<OidcCallbackQuery>,
+) -> Response {
+    let req_id = new_request_id();
+    let Some(verified) = verify_request_origin(&state, &headers, &Method::GET) else {
+        return json_err(
+            StatusCode::FORBIDDEN,
+            &req_id,
+            "invalid_origin",
+            "request Host or Origin does not match local loopback or configured trusted HTTPS origin",
+        );
+    };
+    let (cfg, secret_res, oidc_pub) = {
+        let mut auth = state.auth.lock().await;
         (
-            StatusCode::NOT_IMPLEMENTED,
-            Json(json!({
-                "request_id": req_id,
-                "error": "oidc_not_enabled",
-                "message": "OIDC / Casdoor SSO interface is reserved and not yet enabled; use local username+password or one-time break-glass code",
-                "oidc": oidc,
-            })),
+            auth.oidc_config(),
+            auth.resolve_oidc_client_secret(),
+            auth.oidc_public_status(trusted_origin_str(&state)),
         )
-            .into_response(),
-        false,
-    )
+    };
+    if !cfg.enabled {
+        return harden(
+            (
+                StatusCode::NOT_IMPLEMENTED,
+                Json(json!({
+                    "request_id": req_id,
+                    "error": "oidc_not_enabled",
+                    "message": "OIDC / Casdoor SSO is not enabled",
+                    "oidc": oidc_pub,
+                })),
+            )
+                .into_response(),
+            false,
+        );
+    }
+
+    let wants_json = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|a| a.contains("application/json") && !a.contains("text/html"));
+
+    let fail_oidc = |code: &str, msg: &str| -> Response {
+        if wants_json {
+            let status = match code {
+                "oidc_access_denied" | "oidc_allowlist_empty" => StatusCode::FORBIDDEN,
+                "oidc_invalid_state" | "oidc_csrf_mismatch" | "oidc_invalid_id_token" => {
+                    StatusCode::UNAUTHORIZED
+                }
+                _ => StatusCode::BAD_REQUEST,
+            };
+            let mut r = json_err(status, &req_id, code, msg);
+            r.headers_mut().append(
+                header::SET_COOKIE,
+                oidc_clear_flow_cookie(verified.is_https()),
+            );
+            r
+        } else {
+            oidc_html_landing(&format!("/?oidc_error={code}"), verified.is_https(), None)
+        }
+    };
+
+    if q.error.is_some() {
+        return fail_oidc(
+            "oidc_idp_error",
+            "OIDC provider returned an authorization error",
+        );
+    }
+    let (Some(code_param), Some(state_param)) = (q.code.as_deref(), q.state.as_deref()) else {
+        return fail_oidc("oidc_invalid_callback", "missing code or state parameter");
+    };
+    let client_secret = match secret_res {
+        Ok(s) => s,
+        Err(_) => {
+            return fail_oidc("oidc_misconfigured", "failed to read OIDC client secret");
+        }
+    };
+    let flow_cookie = oidc_flow_cookie(&headers);
+    let verified_ident = match state
+        .oidc_runtime
+        .complete_callback(
+            &cfg,
+            client_secret.as_deref(),
+            flow_cookie,
+            state_param,
+            code_param,
+        )
+        .await
+    {
+        Ok(id) => id,
+        Err(err) => {
+            state.audit.lock().await.record(AuditEntry {
+                timestamp: utc_now(),
+                request_id: req_id.clone(),
+                actor_id: "oidc-unauthenticated".into(),
+                alias: "_console".into(),
+                instance_id: "console".into(),
+                action: "auth.oidc_login".into(),
+                plan_id: None,
+                operation_id: None,
+                revision_before: None,
+                revision_after: None,
+                outcome: "failed".into(),
+                error_code: Some(err.code().into()),
+            });
+            return fail_oidc(err.code(), &err.safe_message());
+        }
+    };
+
+    let effective_role = if state.read_only_global {
+        Role::ReadOnly
+    } else {
+        verified_ident.role
+    };
+    let (Ok(token), Ok(csrf_token)) = (random_hex(32), random_hex(24)) else {
+        return fail_oidc("entropy_unavailable", "randomness unavailable");
+    };
+    let life = PERSISTENT_SESSION_LIFE;
+    let now_u = now_unix_secs();
+    let session_id = format!("sess_{}", &token[..16]);
+    let actor_id = format!("oidc:{}", verified_ident.display_username);
+    let rec = SessionRecord {
+        session_id: session_id.clone(),
+        actor_id: actor_id.clone(),
+        username: Some(verified_ident.display_username.clone()),
+        auth_method: "oidc".into(),
+        role: effective_role,
+        csrf_token,
+        persistent: true,
+        created_at_unix: now_u,
+        last_seen_unix: now_u,
+        expires_at_unix: now_u.saturating_add(life.as_secs()),
+    };
+    state.sessions.lock().await.insert(&token, rec);
+    state.audit.lock().await.record(AuditEntry {
+        timestamp: utc_now(),
+        request_id: req_id.clone(),
+        actor_id,
+        alias: "_console".into(),
+        instance_id: "console".into(),
+        action: "auth.oidc_login".into(),
+        plan_id: None,
+        operation_id: None,
+        revision_before: None,
+        revision_after: None,
+        outcome: format!("ok:{}", verified_ident.sub),
+        error_code: None,
+    });
+    let sc = format_session_cookie(&token, life.as_secs(), verified.is_https());
+    oidc_html_landing("/", verified.is_https(), Some(sc))
 }
 
 async fn session_login(
@@ -475,14 +816,14 @@ async fn session_login(
     Json(body): Json<LoginBody>,
 ) -> Response {
     let req_id = new_request_id();
-    if !headers_ok(&headers, &state.authority, &Method::POST) {
+    let Some(verified) = verify_request_origin(&state, &headers, &Method::POST) else {
         return json_err(
             StatusCode::FORBIDDEN,
             &req_id,
             "invalid_origin",
-            "exact loopback Origin header required",
+            "exact loopback or configured trusted HTTPS Origin header required",
         );
-    }
+    };
 
     let (role, auth_method, username): (Role, &'static str, Option<String>) = if let (
         Some(user),
@@ -615,9 +956,10 @@ async fn session_login(
     );
     response.headers_mut().insert(
         header::SET_COOKIE,
-        HeaderValue::from_str(&format!(
-            "ftlnav_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
-            life.as_secs()
+        HeaderValue::from_str(&format_session_cookie(
+            &token,
+            life.as_secs(),
+            verified.is_https(),
         ))
         .unwrap(),
     );
@@ -626,14 +968,14 @@ async fn session_login(
 
 async fn session_get(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let req_id = new_request_id();
-    if !headers_ok(&headers, &state.authority, &Method::GET) {
+    let Some(verified) = verify_request_origin(&state, &headers, &Method::GET) else {
         return json_err(
             StatusCode::FORBIDDEN,
             &req_id,
             "invalid_origin",
-            "request Host or Origin does not match local loopback origin",
+            "request Host or Origin does not match local loopback or configured trusted HTTPS origin",
         );
-    }
+    };
     let mut sessions = state.sessions.lock().await;
     let Some((rec, cookie_refreshed)) = sessions.lookup(&headers) else {
         return json_ok(
@@ -666,8 +1008,10 @@ async fn session_get(State(state): State<Shared>, headers: HeaderMap) -> Respons
     );
     if cookie_refreshed
         && let Some(raw_token) = session_cookie(&headers)
-        && let Ok(val) = HeaderValue::from_str(&format!(
-            "ftlnav_session={raw_token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={remaining}"
+        && let Ok(val) = HeaderValue::from_str(&format_session_cookie(
+            raw_token,
+            remaining,
+            verified.is_https(),
         ))
     {
         response.headers_mut().insert(header::SET_COOKIE, val);
@@ -677,14 +1021,14 @@ async fn session_get(State(state): State<Shared>, headers: HeaderMap) -> Respons
 
 async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let req_id = new_request_id();
-    if !headers_ok(&headers, &state.authority, &Method::DELETE) {
+    let Some(verified) = verify_request_origin(&state, &headers, &Method::DELETE) else {
         return json_err(
             StatusCode::FORBIDDEN,
             &req_id,
             "invalid_origin",
-            "exact loopback Origin header required",
+            "exact loopback or configured trusted HTTPS Origin header required",
         );
-    }
+    };
     if let Some(token) = session_cookie(&headers) {
         let mut sessions = state.sessions.lock().await;
         if let Some(existing) = sessions.get_by_raw_token(token)
@@ -704,7 +1048,7 @@ async fn session_logout(State(state): State<Shared>, headers: HeaderMap) -> Resp
     let mut response = json_ok(&req_id, json!({"authenticated": false}));
     response.headers_mut().insert(
         header::SET_COOKIE,
-        HeaderValue::from_static("ftlnav_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+        HeaderValue::from_str(&format_session_cookie("", 0, verified.is_https())).unwrap(),
     );
     response
 }
@@ -2269,13 +2613,13 @@ async fn sse_stream_handler(
 }
 
 async fn origin_guard(State(state): State<Shared>, req: Request, next: Next) -> Response {
-    if !headers_ok(req.headers(), &state.authority, req.method()) {
+    if verify_request_origin(&state, req.headers(), req.method()).is_none() {
         let req_id = new_request_id();
         return json_err(
             StatusCode::FORBIDDEN,
             &req_id,
             "invalid_origin",
-            "request Host or Origin does not match local loopback origin",
+            "request Host or Origin does not match local loopback or configured trusted HTTPS origin",
         );
     }
     next.run(req).await
@@ -2287,8 +2631,9 @@ fn build_router(shared: Shared) -> Router {
         .route("/api/v1/auth/providers", get(auth_providers))
         .route("/api/v1/auth/users", get(auth_users_list))
         .route("/api/v1/auth/password", post(auth_set_password))
-        .route("/api/v1/auth/oidc/login", get(auth_oidc_reserved))
-        .route("/api/v1/auth/oidc/callback", get(auth_oidc_reserved))
+        .route("/api/v1/auth/oidc", put(auth_configure_oidc))
+        .route("/api/v1/auth/oidc/login", get(auth_oidc_login))
+        .route("/api/v1/auth/oidc/callback", get(auth_oidc_callback))
         .route(
             "/api/v1/session",
             post(session_login).get(session_get).delete(session_logout),
@@ -2483,8 +2828,60 @@ fn handle_auth_cli(state_dir: &std::path::Path, action: AuthCliAction) -> Result
             let mut store = AuthStore::open(state_dir);
             println!(
                 "{}",
-                serde_json::to_string_pretty(&store.oidc_public_status())?
+                serde_json::to_string_pretty(&store.oidc_public_status(None))?
             );
+            Ok(())
+        }
+        AuthCliAction::ConfigureOidc {
+            issuer,
+            client_id,
+            provider_name,
+            redirect_uri,
+            allow_users,
+            allow_subjects,
+            allow_roles,
+            readonly_roles,
+            client_secret_stdin,
+            client_secret_file,
+            enable,
+        } => {
+            let client_secret = if client_secret_stdin {
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .context("read OIDC client_secret from stdin")?;
+                let s = line.trim_end_matches(['\r', '\n']).to_owned();
+                ensure!(!s.is_empty(), "empty client_secret on stdin");
+                Some(s)
+            } else {
+                None
+            };
+            let mut store = AuthStore::open(state_dir);
+            let status = store.set_oidc_config(
+                OidcConfigUpdate {
+                    enabled: enable,
+                    provider_name,
+                    issuer: Some(issuer),
+                    client_id: Some(client_id),
+                    client_secret,
+                    client_secret_file,
+                    clear_client_secret: false,
+                    redirect_uri,
+                    scopes: vec!["openid".into(), "profile".into(), "email".into()],
+                    allowed_subjects: allow_subjects,
+                    allowed_users: allow_users,
+                    allowed_roles: allow_roles,
+                    readonly_roles,
+                },
+                None,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&status)?);
+            Ok(())
+        }
+        AuthCliAction::DisableOidc => {
+            let mut store = AuthStore::open(state_dir);
+            let status = store.disable_oidc(None)?;
+            println!("{}", serde_json::to_string_pretty(&status)?);
             Ok(())
         }
         AuthCliAction::RevokeSessions => {
@@ -2504,6 +2901,10 @@ async fn main() -> Result<()> {
         return handle_auth_cli(&state_dir, action);
     }
     let authority = local_host(options.listen)?;
+    let trusted_public = match options.trusted_public_origin.as_deref() {
+        Some(raw) => Some(parse_trusted_public_origin(raw)?),
+        None => None,
+    };
     ensure!(
         options.instances.len() <= MAX_INSTANCES,
         "too many instances"
@@ -2524,15 +2925,18 @@ async fn main() -> Result<()> {
     };
     let mut auth_store = AuthStore::open(&state_dir);
     let has_local_users = auth_store.has_users();
+    let oidc_enabled = auth_store.oidc_config().enabled;
     let shared = Shared {
         instances,
         authority,
+        trusted_public: trusted_public.clone(),
         read_only_global: options.read_only,
         login: Arc::new(Mutex::new(LoginState::new(
             admin_code.clone(),
             readonly_code.clone(),
         ))),
         auth: Arc::new(Mutex::new(auth_store)),
+        oidc_runtime: Arc::new(OidcRuntime::new()),
         sessions: Arc::new(Mutex::new(SessionStore::open(&state_dir))),
         preferences: Arc::new(Mutex::new(PreferenceStore::open(&state_dir))),
         audit: Arc::new(Mutex::new(AuditLog::open(&state_dir))),
@@ -2544,8 +2948,17 @@ async fn main() -> Result<()> {
         .await
         .context("bind local Console")?;
     eprintln!("FTL Nav Console at http://{}", listener.local_addr()?);
+    if let Some(tp) = &trusted_public {
+        eprintln!(
+            "Trusted local HTTPS reverse-proxy origin enabled: {}",
+            tp.origin
+        );
+    }
     if has_local_users {
         eprintln!("Local username+password auth enabled (persistent sessions active).");
+    }
+    if oidc_enabled {
+        eprintln!("OIDC / Casdoor SSO auth enabled (local break-glass remains active).");
     }
     eprintln!("One-time login code (valid 10 minutes): {admin_code}");
     if let Some(ro) = readonly_code {
@@ -2558,7 +2971,7 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::exchange;
+    use crate::{adapter::exchange, session::headers_ok};
     use tokio::{io::AsyncReadExt, net::UnixStream};
 
     #[tokio::test]
@@ -2825,10 +3238,12 @@ mod tests {
         instances.insert(outpost_inst.alias.clone(), outpost_inst);
         let shared = Shared {
             authority: "127.0.0.1:38084".into(),
+            trusted_public: None,
             read_only_global: false,
             instances,
             sessions: Arc::new(Mutex::new(SessionStore::in_memory())),
             auth: Arc::new(Mutex::new(AuthStore::open(&dir))),
+            oidc_runtime: Arc::new(OidcRuntime::new()),
             login: Arc::new(Mutex::new(LoginState::new("code123".into(), None))),
             local_plans: Arc::new(Mutex::new(BTreeMap::new())),
             preferences: Arc::new(Mutex::new(PreferenceStore::open(&dir))),
@@ -2886,6 +3301,413 @@ mod tests {
         )
         .await;
         assert_eq!(resp_csrf.status(), StatusCode::FORBIDDEN);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn oidc_end_to_end_pkce_jwks_casdoor_role_and_trusted_https_reverse_proxy() {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use ring::{
+            rand::SystemRandom,
+            signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
+        };
+        use std::collections::HashMap;
+
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let key_pair = Arc::new(
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+                .unwrap(),
+        );
+        let pub_bytes = key_pair.public_key().as_ref().to_vec();
+        let x_b64 = URL_SAFE_NO_PAD.encode(&pub_bytes[1..33]);
+        let y_b64 = URL_SAFE_NO_PAD.encode(&pub_bytes[33..65]);
+
+        // Start a real local mock OIDC IdP (Casdoor-compatible)
+        let idp_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let idp_addr = idp_listener.local_addr().unwrap();
+        let issuer = format!("http://{idp_addr}");
+        let recorded_challenges: Arc<Mutex<HashMap<String, (String, String, String)>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+
+        let iss_clone = issuer.clone();
+        let challenges_token = Arc::clone(&recorded_challenges);
+        let kp_token = Arc::clone(&key_pair);
+        let idp_router = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || {
+                    let iss = iss_clone.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": iss,
+                            "authorization_endpoint": format!("{iss}/authorize"),
+                            "token_endpoint": format!("{iss}/token"),
+                            "jwks_uri": format!("{iss}/jwks"),
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/jwks",
+                get(move || {
+                    let x = x_b64.clone();
+                    let y = y_b64.clone();
+                    async move {
+                        Json(json!({
+                            "keys": [{
+                                "kty": "EC",
+                                "kid": "casdoor-ec1",
+                                "alg": "ES256",
+                                "use": "sig",
+                                "crv": "P-256",
+                                "x": x,
+                                "y": y,
+                            }]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/token",
+                post(
+                    move |axum::Form(form): axum::Form<HashMap<String, String>>| {
+                        let ch = Arc::clone(&challenges_token);
+                        let kp = Arc::clone(&kp_token);
+                        let iss = issuer.clone();
+                        async move {
+                            let code = form.get("code").cloned().unwrap_or_default();
+                            let verifier = form.get("code_verifier").cloned().unwrap_or_default();
+                            let secret = form.get("client_secret").cloned().unwrap_or_default();
+                            if secret != "casdoor-secret-123" {
+                                return (
+                                    StatusCode::UNAUTHORIZED,
+                                    Json(json!({"error":"invalid_client"})),
+                                );
+                            }
+                            let Some((expected_challenge, nonce, subject_mode)) =
+                                ch.lock().await.remove(&code)
+                            else {
+                                return (
+                                    StatusCode::BAD_REQUEST,
+                                    Json(json!({"error":"invalid_grant"})),
+                                );
+                            };
+                            if crate::oidc::pkce_s256_challenge(&verifier) != expected_challenge {
+                                return (
+                                    StatusCode::BAD_REQUEST,
+                                    Json(json!({"error":"pkce_mismatch"})),
+                                );
+                            }
+                            let now = now_unix_secs();
+                            let claims = if subject_mode == "allowed" {
+                                json!({
+                                    "iss": iss,
+                                    "sub": "casdoor-uid-1",
+                                    "aud": "ftl-console-client",
+                                    "exp": now + 600,
+                                    "iat": now,
+                                    "nonce": nonce,
+                                    "preferred_username": "jerry",
+                                    "roles": [{"name": "ftlnav-admin", "owner": "built-in"}]
+                                })
+                            } else {
+                                json!({
+                                    "iss": iss,
+                                    "sub": "casdoor-stranger",
+                                    "aud": "ftl-console-client",
+                                    "exp": now + 600,
+                                    "iat": now,
+                                    "nonce": nonce,
+                                    "preferred_username": "intruder",
+                                    "roles": [{"name": "guest", "owner": "built-in"}]
+                                })
+                            };
+                            let hdr = URL_SAFE_NO_PAD
+                                .encode(br#"{"alg":"ES256","kid":"casdoor-ec1","typ":"JWT"}"#);
+                            let pay = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+                            let signing = format!("{hdr}.{pay}");
+                            let sig = kp.sign(&SystemRandom::new(), signing.as_bytes()).unwrap();
+                            let id_token =
+                                format!("{signing}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref()));
+                            (
+                                StatusCode::OK,
+                                Json(json!({
+                                    "access_token": "tok-1",
+                                    "token_type": "Bearer",
+                                    "id_token": id_token,
+                                })),
+                            )
+                        }
+                    },
+                ),
+            );
+        let idp_task = tokio::spawn(async move {
+            let _ = axum::serve(idp_listener, idp_router).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "ftlnav-console-oidc-e2e-{}",
+            random_hex(8).unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut auth_store = AuthStore::open(&dir);
+        let tp = parse_trusted_public_origin("https://console-lax.outerrim.top").unwrap();
+        auth_store
+            .set_oidc_config(
+                OidcConfigUpdate {
+                    enabled: true,
+                    provider_name: "Casdoor".into(),
+                    issuer: Some(format!("http://{idp_addr}")),
+                    client_id: Some("ftl-console-client".into()),
+                    client_secret: Some("casdoor-secret-123".into()),
+                    client_secret_file: None,
+                    clear_client_secret: false,
+                    redirect_uri: None,
+                    scopes: vec!["openid".into(), "profile".into()],
+                    allowed_subjects: vec![],
+                    allowed_users: vec![],
+                    allowed_roles: vec!["ftlnav-admin".into()],
+                    readonly_roles: vec![],
+                },
+                Some(&tp.origin),
+            )
+            .unwrap();
+
+        let console_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let console_addr = console_listener.local_addr().unwrap();
+        let shared = Shared {
+            authority: console_addr.to_string(),
+            trusted_public: Some(tp.clone()),
+            read_only_global: false,
+            instances: BTreeMap::new(),
+            sessions: Arc::new(Mutex::new(SessionStore::open(&dir))),
+            auth: Arc::new(Mutex::new(auth_store)),
+            oidc_runtime: Arc::new(OidcRuntime::new()),
+            login: Arc::new(Mutex::new(LoginState::new("breakglass123".into(), None))),
+            local_plans: Arc::new(Mutex::new(BTreeMap::new())),
+            preferences: Arc::new(Mutex::new(PreferenceStore::open(&dir))),
+            audit: Arc::new(Mutex::new(AuditLog::open(&dir))),
+            sse: Arc::new(SseManager::new()),
+        };
+        let app = build_router(shared);
+        let console_task = tokio::spawn(async move {
+            let _ = axum::serve(console_listener, app).await;
+        });
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        // 1. Start OIDC login via Trusted HTTPS Reverse Proxy headers
+        let login_resp = client
+            .get(format!("http://{console_addr}/api/v1/auth/oidc/login"))
+            .header("Host", console_addr.to_string())
+            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Proto", "https")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(login_resp.status(), StatusCode::FOUND);
+        let loc = login_resp
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let set_ck = login_resp
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(set_ck.contains("Secure"));
+        let flow_cookie_pair = set_ck.split(';').next().unwrap().to_owned();
+
+        // Parse query parameters from Location
+        let query_str = loc.split('?').nth(1).unwrap();
+        let mut qp = HashMap::new();
+        for kv in query_str.split('&') {
+            if let Some((k, v)) = kv.split_once('=') {
+                qp.insert(k.to_owned(), v.to_owned());
+            }
+        }
+        let state_val = qp.get("state").unwrap().clone();
+        let nonce_val = qp.get("nonce").unwrap().clone();
+        let challenge_val = qp.get("code_challenge").unwrap().clone();
+        assert_eq!(
+            qp.get("redirect_uri").unwrap(),
+            "https%3A%2F%2Fconsole-lax.outerrim.top%2Fapi%2Fv1%2Fauth%2Foidc%2Fcallback"
+        );
+
+        // 2. Callback WITHOUT ftlnav_oidc_flow cookie MUST fail (Login-CSRF defense)
+        let csrf_fail = client
+            .get(format!(
+                "http://{console_addr}/api/v1/auth/oidc/callback?code=any&state={state_val}"
+            ))
+            .header("Host", console_addr.to_string())
+            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Proto", "https")
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csrf_fail.status(), StatusCode::UNAUTHORIZED);
+
+        // 3. Start a second flow and complete valid Casdoor admin login
+        let login_resp2 = client
+            .get(format!("http://{console_addr}/api/v1/auth/oidc/login"))
+            .header("Host", console_addr.to_string())
+            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Proto", "https")
+            .send()
+            .await
+            .unwrap();
+        let loc2 = login_resp2
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let flow_ck2 = login_resp2
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let mut qp2 = HashMap::new();
+        for kv in loc2.split('?').nth(1).unwrap().split('&') {
+            if let Some((k, v)) = kv.split_once('=') {
+                qp2.insert(k.to_owned(), v.to_owned());
+            }
+        }
+        let state2 = qp2.get("state").unwrap().clone();
+        let nonce2 = qp2.get("nonce").unwrap().clone();
+        let challenge2 = qp2.get("code_challenge").unwrap().clone();
+        recorded_challenges.lock().await.insert(
+            "auth-code-ok".into(),
+            (challenge2, nonce2, "allowed".into()),
+        );
+        let _ = (flow_cookie_pair, nonce_val, challenge_val);
+
+        let cb_ok = client
+            .get(format!(
+                "http://{console_addr}/api/v1/auth/oidc/callback?code=auth-code-ok&state={state2}"
+            ))
+            .header("Host", console_addr.to_string())
+            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Proto", "https")
+            .header("Cookie", &flow_ck2)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cb_ok.status(), StatusCode::OK);
+        let session_ck = cb_ok
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|s| s.starts_with("ftlnav_session="))
+            .expect("ftlnav_session cookie set on OIDC callback")
+            .to_owned();
+        assert!(session_ck.contains("SameSite=Strict"));
+        assert!(session_ck.contains("Secure"));
+        let sess_pair = session_ck.split(';').next().unwrap().to_owned();
+
+        // 4. Verify active OIDC session via /api/v1/session
+        let sess_resp: Value = client
+            .get(format!("http://{console_addr}/api/v1/session"))
+            .header("Host", console_addr.to_string())
+            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Proto", "https")
+            .header("Cookie", &sess_pair)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(sess_resp["authenticated"], true);
+        assert_eq!(sess_resp["auth_method"], "oidc");
+        assert_eq!(sess_resp["username"], "jerry");
+        assert_eq!(sess_resp["role"], "admin");
+
+        // 5. Unauthorized Casdoor user (not in allowlist) is denied with ?oidc_error=oidc_access_denied
+        let login_resp3 = client
+            .get(format!("http://{console_addr}/api/v1/auth/oidc/login"))
+            .header("Host", console_addr.to_string())
+            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Proto", "https")
+            .send()
+            .await
+            .unwrap();
+        let loc3 = login_resp3
+            .headers()
+            .get(header::LOCATION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let flow_ck3 = login_resp3
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        let mut qp3 = HashMap::new();
+        for kv in loc3.split('?').nth(1).unwrap().split('&') {
+            if let Some((k, v)) = kv.split_once('=') {
+                qp3.insert(k.to_owned(), v.to_owned());
+            }
+        }
+        let state3 = qp3.get("state").unwrap().clone();
+        recorded_challenges.lock().await.insert(
+            "auth-code-denied".into(),
+            (
+                qp3.get("code_challenge").unwrap().clone(),
+                qp3.get("nonce").unwrap().clone(),
+                "stranger".into(),
+            ),
+        );
+        let cb_denied = client
+            .get(format!(
+                "http://{console_addr}/api/v1/auth/oidc/callback?code=auth-code-denied&state={state3}"
+            ))
+            .header("Host", console_addr.to_string())
+            .header("X-Forwarded-Host", "console-lax.outerrim.top")
+            .header("X-Forwarded-Proto", "https")
+            .header("Cookie", &flow_ck3)
+            .send()
+            .await
+            .unwrap();
+        let denied_body = cb_denied.text().await.unwrap();
+        assert!(denied_body.contains("oidc_error=oidc_access_denied"));
+
+        // 6. Direct loopback break-glass login still works even while trusted_public is active
+        let bg_resp = client
+            .post(format!("http://{console_addr}/api/v1/session"))
+            .header("Host", console_addr.to_string())
+            .header("Origin", format!("http://{console_addr}"))
+            .json(&json!({"code": "breakglass123"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bg_resp.status(), StatusCode::OK);
+
+        idp_task.abort();
+        console_task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

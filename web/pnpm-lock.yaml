@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@dashboard-collections/framework':
-        specifier: file:.framework-cache/dashboard-collections-framework-0.5.0-rc.7.tgz
-        version: file:.framework-cache/dashboard-collections-framework-0.5.0-rc.7.tgz(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: file:.framework-cache/dashboard-collections-framework-0.5.0-rc.8.tgz
+        version: file:.framework-cache/dashboard-collections-framework-0.5.0-rc.8.tgz(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: 1.84.0
         version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
@@ -45,9 +45,9 @@ importers:
 
 packages:
 
-  '@dashboard-collections/framework@file:.framework-cache/dashboard-collections-framework-0.5.0-rc.7.tgz':
-    resolution: {integrity: sha512-AHET8csjdp9p81ihwlgaSje6ThlI9WvqrAn305oG77xi6H1AXpxMGgR9TUUrvmWROGUxt+f6YU/739YsvFHVzA==, tarball: file:.framework-cache/dashboard-collections-framework-0.5.0-rc.7.tgz}
-    version: 0.5.0-rc.7
+  '@dashboard-collections/framework@file:.framework-cache/dashboard-collections-framework-0.5.0-rc.8.tgz':
+    resolution: {integrity: sha512-jc6cIBx8Nd3zKaeDi1S2/G70UoVd/9bt0YtUokZEzOTzEgrsrmqaS93p+h2lwt9pGgPb6C9Q6MOSqlHsM8VayQ==, tarball: file:.framework-cache/dashboard-collections-framework-0.5.0-rc.8.tgz}
+    version: 0.5.0-rc.8
     engines: {node: '>=22.12'}
     peerDependencies:
       react: ^19.0.0
@@ -560,7 +560,7 @@ packages:
 
 snapshots:
 
-  '@dashboard-collections/framework@file:.framework-cache/dashboard-collections-framework-0.5.0-rc.7.tgz(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@dashboard-collections/framework@file:.framework-cache/dashboard-collections-framework-0.5.0-rc.8.tgz(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@tauri-apps/api': 2.13.0
       echarts: 6.1.0
