@@ -2190,6 +2190,14 @@ struct SseStreamQuery {
     last_event_id: Option<String>,
 }
 
+async fn pilot_pairing_list(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_v2_read(&state, &headers, &alias, "pilot.pairing.list", json!({})).await
+}
+
 async fn telemetry_capabilities(
     State(state): State<Shared>,
     RoutePath(alias): RoutePath<String>,
@@ -2693,6 +2701,10 @@ fn build_router(shared: Shared) -> Router {
         .route(
             "/api/v1/instances/{alias}/subscriptions/{id}",
             get(|s, p, h| get_by_id_endpoint(s, p, h, "subscriptions.get")),
+        )
+        .route(
+            "/api/v1/instances/{alias}/pilot/pairing",
+            get(pilot_pairing_list),
         )
         .route(
             "/api/v1/instances/{alias}/routing",

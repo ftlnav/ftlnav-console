@@ -338,6 +338,59 @@ export interface PilotPairingCapabilities {
   uri_scheme: string
   max_bytes: number
   ttl_secs: number
+  hub_id?: string | null
+  hub_origin?: string | null
+  hub_verify_key?: string | null
+  hub_key_fingerprint?: string | null
+}
+
+export interface PilotInvitationRow {
+  invitation_id: string
+  account_id: string
+  logical_device_id: string
+  subscription_id: string
+  device_label: string
+  scope_count: number
+  scope_sha256: string
+  issued_at: string | null
+  expires_at: string | null
+  status: 'issued' | 'pending_approval' | 'approved' | 'consumed' | 'cancelled' | 'expired'
+  pending_request_id?: string | null
+  pending_device_fingerprint?: string | null
+  pending_comparison_code?: string | null
+  pending_challenge_expires_at?: string | null
+  approved_at?: string | null
+}
+
+export interface PilotPairedDeviceRow {
+  device_id: string
+  account_id: string
+  logical_device_id: string
+  subscription_id: string
+  device_label: string
+  device_key_fingerprint: string
+  scope_count: number
+  scope_sha256: string
+  paired_at: string | null
+  approved_at: string | null
+  reapprove_at: string | null
+  needs_reapproval: boolean
+  revoked: boolean
+  revoked_at?: string | null
+  revision: number
+  last_applied_revision?: number | null
+  last_report_outcome?: string | null
+  last_report_at?: string | null
+  active_sessions: number
+}
+
+export interface PilotPairingListData {
+  hub_id: string
+  hub_origin: string
+  hub_verify_key: string
+  hub_key_fingerprint: string
+  invitations: PilotInvitationRow[]
+  devices: PilotPairedDeviceRow[]
 }
 
 export interface DeliveryCapabilities {
@@ -788,6 +841,11 @@ export const api = {
   getDiagnostics: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: Record<string, unknown> }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/diagnostics`,
+      { signal },
+    ),
+  getPilotPairing: (alias: string, signal?: AbortSignal) =>
+    request<{ revision: string; observed_at: string; data: PilotPairingListData }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/pilot/pairing`,
       { signal },
     ),
   getTelemetryCapabilities: (alias: string, signal?: AbortSignal) =>
