@@ -262,16 +262,39 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
     URL.revokeObjectURL(url)
   }
 
+  const handleDownloadPilotBundle = (content: Record<string, unknown>) => {
+    const bundle = {
+      version: 1,
+      type: 'pilot_pairing_bundle',
+      invitation_id: content.invitation_id,
+      hub_id: content.hub_id,
+      hub_origin: content.hub_origin,
+      hub_verify_key: content.hub_verify_key,
+      hub_key_fingerprint: content.hub_key_fingerprint,
+      carrier: content.carrier,
+      expires_at: content.expires_at,
+    }
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `ftlnav-pilot-pair-${String(content.invitation_id ?? operation?.operation_id ?? 'invite').slice(0, 8)}.ftlnav-pair`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   const qrSource = delivery
     ? typeof delivery.content.url === 'string'
       ? delivery.content.url
-      : typeof delivery.content.invitation === 'string'
-        ? JSON.stringify({
-            hub_id: delivery.content.hub_id,
-            origin: delivery.content.origin,
-            invitation: delivery.content.invitation,
-          })
-        : ''
+      : typeof delivery.content.carrier === 'string'
+        ? delivery.content.carrier
+        : typeof delivery.content.invitation === 'string'
+          ? JSON.stringify({
+              hub_id: delivery.content.hub_id,
+              origin: delivery.content.origin,
+              invitation: delivery.content.invitation,
+            })
+          : ''
     : ''
 
   const actionLabel = translateActionSlug(request.action, t)
@@ -477,6 +500,39 @@ export function OperationModal({ request, t, onClose, onCommitted, onRefreshStat
                     warningNotice={t.deliveryBearerWarning}
                     remainingLabel={sec => formatSecretCountdown(sec, t)}
                   />
+                )}
+                {typeof delivery.content.carrier === 'string' && (
+                  <>
+                    <SecretReveal
+                      label={t.close === '关闭' ? 'Pilot 原生配对链接 (native-pairing-v1)' : 'Pilot Native Pairing v1 Carrier'}
+                      value={String(delivery.content.carrier)}
+                      scopeKey={`op:${operation.operation_id}:carrier`}
+                      autoClearSec={60}
+                      clearOnBlur={false}
+                      onClear={() => abortAndClearDelivery(true)}
+                      hideLabel={t.deliveryHideClear}
+                      copyLabel={t.copy}
+                      copiedLabel={t.copied}
+                      remainingLabel={sec => formatSecretCountdown(sec, t)}
+                    />
+                    {typeof delivery.content.hub_verify_key === 'string' && (
+                      <div className="inline-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
+                        <span className="muted-text">
+                          {t.close === '关闭' ? 'Hub 密钥指纹' : 'Hub Key Fingerprint'}:{' '}
+                          <code>{String(delivery.content.hub_key_fingerprint ?? '')}</code>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn small primary"
+                          onClick={() => handleDownloadPilotBundle(delivery.content)}
+                          data-testid="download-pilot-pair-bundle-btn"
+                        >
+                          <Download size={13} />{' '}
+                          {t.close === '关闭' ? '下载 .ftlnav-pair 配对包' : 'Download .ftlnav-pair Bundle'}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
                 {typeof delivery.content.invitation === 'string' && (
                   <SecretReveal

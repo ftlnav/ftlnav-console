@@ -9,6 +9,7 @@ import {
   type DeliveryCapabilities,
   type GroupNamingPreset,
   type InstanceSummary,
+  type PilotPairingListData,
   type RoutingMode,
 } from '../api/client.ts'
 import type { PendingOperationRequest } from '../components/OperationModal.tsx'
@@ -58,6 +59,8 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [deliveryCaps, setDeliveryCaps] = useState<DeliveryCapabilities | null>(null)
+  const [pilotPairing, setPilotPairing] = useState<PilotPairingListData | null>(null)
+  const [pilotApproveCode, setPilotApproveCode] = useState<Record<string, string>>({})
 
   // Subscription Delivery Center Drawer (SD01-SD10 / R05-R07 / R14): strictly ephemeral in-memory secret state
   const [deliverSub, setDeliverSub] = useState<Record<string, unknown> | null>(null)
@@ -159,14 +162,16 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
       api.getSubscriptions(instance.alias, undefined, controller.signal),
       api.getEndpoints(instance.alias, controller.signal),
       api.getCapabilities(instance.alias, controller.signal).catch(() => null),
+      api.getPilotPairing(instance.alias, controller.signal).catch(() => null),
     ])
-      .then(([u, d, s, e, caps]) => {
+      .then(([u, d, s, e, caps, pilot]) => {
         if (cancelled || controller.signal.aborted) return
         setUsers(u.data.items ?? [])
         setDevices(d.data.items ?? [])
         setSubs(s.data.items ?? [])
         setEndpoints(e.data.items ?? [])
         setRevision(s.revision || u.revision)
+        setPilotPairing(pilot?.data ?? null)
         const rawCaps = (caps as unknown as Record<string, unknown> | null)
         const dCap = (
           (rawCaps?.capabilities as Record<string, unknown> | undefined)?.delivery ??
@@ -1426,28 +1431,229 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
             </div>
 
             {deliveryClientTab === 'pilot' ? (
-              <div className="pilot-frozen-card" data-testid="delivery-pilot-panel" role="region" aria-label={t.deliveryClientPilotTab}>
-                <div className="inline-actions">
-                  <ShieldAlert size={16} aria-hidden="true" />
-                  <StatusBadge status="unsupported" label={t.deliveryClientPilotBadge} />
+              deliveryCaps?.pilot_pairing?.status === 'ready' ? (
+                <div className="pilot-frozen-card" data-testid="delivery-pilot-panel" role="region" aria-label={t.deliveryClientPilotTab}>
+                  <div className="inline-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <div className="inline-actions">
+                      <StatusBadge
+                        status="healthy"
+                        label={t.close === '关闭' ? 'native-pairing-v1 就绪' : 'native-pairing-v1 Ready'}
+                      />
+                      <span className="dc-muted">
+                        {t.close === '关闭' ? 'Hub 密钥指纹' : 'Hub Key Fingerprint'}:{' '}
+                        <code>{pilotPairing?.hub_key_fingerprint ?? deliveryCaps.pilot_pairing.hub_key_fingerprint ?? '—'}</code>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      disabled={!writable}
+                      data-testid="issue-pilot-pairing-btn"
+                      onClick={() =>
+                        onPlan({
+                          alias: instance.alias,
+                          action: 'pilot.pairing.issue',
+                          ifRevision: revision || undefined,
+                          payload: {
+                            subscription_id: String(deliverSub.id),
+                            device_label: `${String(deliverSub.user_name ?? '')} / ${String(deliverSub.device_name ?? '')}`.trim(),
+                            ttl_secs: 600,
+                          },
+                          title: t.close === '关闭' ? '签发 Pilot 原生配对邀请' : 'Issue Pilot Native Pairing Invitation',
+                        })
+                      }
+                    >
+                      <QrCode size={14} />{' '}
+                      {t.close === '关闭' ? '签发一次性 Pilot 配对码' : 'Issue One-Time Pilot Pairing Code'}
+                    </button>
+                  </div>
+
+                  {pilotPairing?.hub_verify_key && (
+                    <details className="dc-raw-disclosure">
+                      <summary>{t.close === '关闭' ? '查看 Hub 固定公钥 (Ed25519 Pin)' : 'Show Hub Ed25519 Verify Key Pin'}</summary>
+                      <code style={{ wordBreak: 'break-all' }}>{pilotPairing.hub_verify_key}</code>
+                    </details>
+                  )}
+
+                  {pilotPairing && pilotPairing.invitations.filter(i => i.subscription_id === String(deliverSub.id) && (i.status === 'issued' || i.status === 'pending_approval' || i.status === 'approved')).length > 0 && (
+                    <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+                      <strong style={{ fontSize: '0.85rem' }}>
+                        {t.close === '关闭' ? '待核对与进行中的配对邀请' : 'Pending & Active Pairing Invitations'}
+                      </strong>
+                      {pilotPairing.invitations
+                        .filter(i => i.subscription_id === String(deliverSub.id) && (i.status === 'issued' || i.status === 'pending_approval' || i.status === 'approved'))
+                        .map(inv => (
+                          <div key={inv.invitation_id} className="panel" style={{ padding: '10px 12px', display: 'grid', gap: 8 }}>
+                            <div className="inline-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                              <div className="inline-actions">
+                                <StatusBadge
+                                  status={inv.status === 'pending_approval' ? 'warning' : inv.status === 'approved' ? 'healthy' : 'info'}
+                                  label={inv.status}
+                                />
+                                <code>{inv.invitation_id.slice(0, 8)}</code>
+                                {inv.pending_device_fingerprint && (
+                                  <span className="dc-muted">
+                                    {t.close === '关闭' ? '设备指纹' : 'Device'}: <code>{inv.pending_device_fingerprint}</code>
+                                  </span>
+                                )}
+                              </div>
+                              {inv.pending_comparison_code && (
+                                <strong style={{ fontFamily: 'var(--dc-font-mono)', fontSize: '1.1rem', letterSpacing: '0.16em' }}>
+                                  {inv.pending_comparison_code}
+                                </strong>
+                              )}
+                            </div>
+                            <div className="inline-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
+                              {inv.status === 'pending_approval' && writable && (
+                                <>
+                                  <input
+                                    type="text"
+                                    maxLength={6}
+                                    placeholder={inv.pending_comparison_code ?? '000000'}
+                                    value={pilotApproveCode[inv.invitation_id] ?? inv.pending_comparison_code ?? ''}
+                                    onChange={e =>
+                                      setPilotApproveCode(prev => ({ ...prev, [inv.invitation_id]: e.target.value.replace(/\D/g, '').slice(0, 6) }))
+                                    }
+                                    style={{ width: 104, fontFamily: 'var(--dc-font-mono)' }}
+                                    data-testid={`pilot-approve-code-${inv.invitation_id}`}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="btn small primary"
+                                    data-testid={`pilot-approve-btn-${inv.invitation_id}`}
+                                    onClick={() =>
+                                      onPlan({
+                                        alias: instance.alias,
+                                        action: 'pilot.pairing.approve',
+                                        resourceId: inv.invitation_id,
+                                        ifRevision: revision || undefined,
+                                        payload: {
+                                          comparison_code: pilotApproveCode[inv.invitation_id] ?? inv.pending_comparison_code ?? '',
+                                        },
+                                        title: t.close === '关闭' ? '核对一致并批准 Pilot 配对' : 'Approve Pilot Pairing',
+                                      })
+                                    }
+                                  >
+                                    {t.close === '关闭' ? '核对一致并批准' : 'Verify & Approve'}
+                                  </button>
+                                </>
+                              )}
+                              {writable && (
+                                <button
+                                  type="button"
+                                  className="btn small"
+                                  onClick={() =>
+                                    onPlan({
+                                      alias: instance.alias,
+                                      action: 'pilot.pairing.cancel',
+                                      resourceId: inv.invitation_id,
+                                      ifRevision: revision || undefined,
+                                      payload: {},
+                                      title: t.close === '关闭' ? '取消 Pilot 配对邀请' : 'Cancel Pilot Pairing Invitation',
+                                    })
+                                  }
+                                >
+                                  {t.cancel}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  {pilotPairing && pilotPairing.devices.filter(d => d.subscription_id === String(deliverSub.id)).length > 0 && (
+                    <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+                      <strong style={{ fontSize: '0.85rem' }}>
+                        {t.close === '关闭' ? '已配对 Pilot 客户端设备' : 'Paired Pilot Devices'}
+                      </strong>
+                      {pilotPairing.devices
+                        .filter(d => d.subscription_id === String(deliverSub.id))
+                        .map(dev => (
+                          <div key={dev.device_id} className="panel" style={{ padding: '10px 12px', display: 'grid', gap: 6 }}>
+                            <div className="inline-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                              <div className="inline-actions">
+                                <StatusBadge
+                                  status={dev.revoked ? 'critical' : dev.needs_reapproval ? 'warning' : 'healthy'}
+                                  label={
+                                    dev.revoked
+                                      ? t.close === '关闭' ? '已撤销' : 'Revoked'
+                                      : dev.needs_reapproval
+                                        ? t.close === '关闭' ? '待重新批准' : 'Needs Re-approval'
+                                        : t.close === '关闭' ? '已授权' : 'Authorized'
+                                  }
+                                />
+                                <code>{dev.device_key_fingerprint}</code>
+                                <span className="dc-muted">rev #{dev.revision}</span>
+                              </div>
+                              <div className="inline-actions">
+                                {!dev.revoked && writable && (
+                                  <button
+                                    type="button"
+                                    className="btn small"
+                                    onClick={() =>
+                                      onPlan({
+                                        alias: instance.alias,
+                                        action: 'pilot.device.reapprove',
+                                        resourceId: dev.device_id,
+                                        ifRevision: revision || undefined,
+                                        payload: {},
+                                        title: t.close === '关闭' ? '重新批准 Pilot 设备 (24h)' : 'Re-approve Pilot Device (24h)',
+                                      })
+                                    }
+                                  >
+                                    <RefreshCw size={12} /> {t.close === '关闭' ? '重新批准 24h' : 'Re-approve 24h'}
+                                  </button>
+                                )}
+                                {!dev.revoked && writable && (
+                                  <button
+                                    type="button"
+                                    className="btn small danger"
+                                    onClick={() =>
+                                      onPlan({
+                                        alias: instance.alias,
+                                        action: 'pilot.device.revoke',
+                                        resourceId: dev.device_id,
+                                        ifRevision: revision || undefined,
+                                        payload: {},
+                                        title: t.close === '关闭' ? '撤销 Pilot 设备授权' : 'Revoke Pilot Device',
+                                      })
+                                    }
+                                  >
+                                    <ShieldOff size={12} /> {t.close === '关闭' ? '撤销' : 'Revoke'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
-                <p>{t.deliveryClientPilotSummary}</p>
-                <p className="dc-muted">
-                  <code>
-                    {deliveryCaps?.pilot_pairing
-                      ? `${deliveryCaps.pilot_pairing.status} · v${deliveryCaps.pilot_pairing.spec_version} · ${deliveryCaps.pilot_pairing.uri_scheme} · <= ${deliveryCaps.pilot_pairing.max_bytes} B · ${deliveryCaps.pilot_pairing.ttl_secs}s TTL`
-                      : t.deliveryClientPilotSpecLine}
-                  </code>
-                </p>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={true}
-                  data-testid="delivery-pilot-disabled-btn"
-                >
-                  {t.deliveryClientPilotDisabledBtn}
-                </button>
-              </div>
+              ) : (
+                <div className="pilot-frozen-card" data-testid="delivery-pilot-panel" role="region" aria-label={t.deliveryClientPilotTab}>
+                  <div className="inline-actions">
+                    <ShieldAlert size={16} aria-hidden="true" />
+                    <StatusBadge status="unsupported" label={t.deliveryClientPilotBadge} />
+                  </div>
+                  <p>{t.deliveryClientPilotSummary}</p>
+                  <p className="dc-muted">
+                    <code>
+                      {deliveryCaps?.pilot_pairing
+                        ? `${deliveryCaps.pilot_pairing.status} · v${deliveryCaps.pilot_pairing.spec_version} · ${deliveryCaps.pilot_pairing.uri_scheme} · <= ${deliveryCaps.pilot_pairing.max_bytes} B · ${deliveryCaps.pilot_pairing.ttl_secs}s TTL`
+                        : t.deliveryClientPilotSpecLine}
+                    </code>
+                  </p>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={true}
+                    data-testid="delivery-pilot-disabled-btn"
+                  >
+                    {t.deliveryClientPilotDisabledBtn}
+                  </button>
+                </div>
+              )
             ) : (
               <>
                 <p className="dc-muted">{t.deliveryClientClashHint}</p>
