@@ -11,6 +11,7 @@ export default defineConfig({
     manifest: true,
     sourcemap: false,
     rollupOptions: {
+      external: ['@tauri-apps/api/core', '@tauri-apps/api/window', '@tauri-apps/api/event'],
       output: {
         entryFileNames: 'assets/app-[hash].js',
         chunkFileNames: 'assets/[name]-[hash].js',

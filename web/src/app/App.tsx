@@ -1011,7 +1011,10 @@ export function App() {
                 session={session}
                 instances={instances}
                 activeInstance={activeInstance}
+                canWrite={session.can_write && !journalLocked}
+                refreshTick={refreshTick}
                 t={t}
+                onPlan={setPendingOp}
                 onSavePreferences={savePreferences}
                 onPreviewTheme={setPreviewTheme}
                 onPreviewSkin={setPreviewSkin}

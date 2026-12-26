@@ -2198,6 +2198,14 @@ async fn pilot_pairing_list(
     proxy_v2_read(&state, &headers, &alias, "pilot.pairing.list", json!({})).await
 }
 
+async fn service_probes_get(
+    State(state): State<Shared>,
+    RoutePath(alias): RoutePath<String>,
+    headers: HeaderMap,
+) -> Response {
+    proxy_v2_read(&state, &headers, &alias, "service_probes.get", json!({})).await
+}
+
 async fn telemetry_capabilities(
     State(state): State<Shared>,
     RoutePath(alias): RoutePath<String>,
@@ -2705,6 +2713,10 @@ fn build_router(shared: Shared) -> Router {
         .route(
             "/api/v1/instances/{alias}/pilot/pairing",
             get(pilot_pairing_list),
+        )
+        .route(
+            "/api/v1/instances/{alias}/service-probes",
+            get(service_probes_get),
         )
         .route(
             "/api/v1/instances/{alias}/routing",
