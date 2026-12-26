@@ -303,6 +303,21 @@ export interface TelemetryStorageStats {
   event_rows: number
 }
 
+export interface ServiceProbeEntry {
+  id: string
+  name: string
+  url: string
+  icon_key?: string | null
+  pinned: boolean
+  enabled: boolean
+}
+
+export interface ServiceProbesData {
+  service_probes: ServiceProbeEntry[]
+  service_probes_revision: number
+  is_default: boolean
+}
+
 export interface TelemetryCapabilities {
   schema_version: number
   supported: boolean
@@ -846,6 +861,11 @@ export const api = {
   getPilotPairing: (alias: string, signal?: AbortSignal) =>
     request<{ revision: string; observed_at: string; data: PilotPairingListData }>(
       `/api/v1/instances/${encodeURIComponent(alias)}/pilot/pairing`,
+      { signal },
+    ),
+  getServiceProbes: (alias: string, signal?: AbortSignal) =>
+    request<{ revision: string; observed_at: string; data: ServiceProbesData }>(
+      `/api/v1/instances/${encodeURIComponent(alias)}/service-probes`,
       { signal },
     ),
   getTelemetryCapabilities: (alias: string, signal?: AbortSignal) =>

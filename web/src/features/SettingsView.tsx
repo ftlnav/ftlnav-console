@@ -3,16 +3,18 @@ import { AuthSecurityPanel } from '@dashboard-collections/framework/auth'
 import { localeDetails, validTimeZone, type Locale } from '@dashboard-collections/framework/i18n'
 import { starterPacks, type AppearancePreset } from '@dashboard-collections/framework/theme'
 import type { StudioSelection } from '@dashboard-collections/framework/settings'
-import { Download, RotateCcw, Upload } from 'lucide-react'
+import { Download, Plus, RotateCcw, Star, Trash2, Upload } from 'lucide-react'
 import {
   api,
   ApiError,
   type AuthUsersResponse,
   type ConsolePreferences,
   type InstanceSummary,
+  type ServiceProbeEntry,
   type SessionInfo,
   type SkinManifest,
 } from '../api/client.ts'
+import type { PendingOperationRequest } from '../components/OperationModal.tsx'
 import { translateWidgetId, type ConsoleMessages } from '../i18n/messages.ts'
 import { stateBadgeLabel } from '../components/ShellLayout.tsx'
 import { BUILTIN_SKINS } from '../skins/registry.ts'
@@ -30,14 +32,17 @@ interface Props {
   session: SessionInfo
   instances: InstanceSummary[]
   activeInstance?: InstanceSummary
+  canWrite?: boolean
+  refreshTick?: number
   t: ConsoleMessages
+  onPlan?: (req: PendingOperationRequest) => void
   onSavePreferences: (next: ConsolePreferences) => Promise<void>
   onPreviewTheme: (selection?: StudioSelection) => void
   onPreviewSkin: (skin: SkinManifest | null) => void
   onSignOut: () => void
 }
 
-type SettingsTab = 'skins' | 'theme' | 'layout' | 'locale' | 'portability' | 'session'
+type SettingsTab = 'skins' | 'theme' | 'layout' | 'probes' | 'locale' | 'portability' | 'session'
 
 const ALL_WIDGETS = [
   'instance-health',
@@ -59,7 +64,10 @@ export function SettingsView({
   session,
   instances,
   activeInstance,
+  canWrite = false,
+  refreshTick = 0,
   t,
+  onPlan,
   onSavePreferences,
   onPreviewTheme,
   onPreviewSkin,
@@ -71,6 +79,38 @@ export function SettingsView({
   const [zone, setZone] = useState(preferences.time_zone)
   const [feedback, setFeedback] = useState<{ kind: 'good' | 'danger'; text: string } | null>(null)
   const [authInfo, setAuthInfo] = useState<AuthUsersResponse | null>(null)
+  const [probesDraft, setProbesDraft] = useState<ServiceProbeEntry[]>([])
+  const [probesRev, setProbesRev] = useState<string>('')
+  const [probesCatalogRev, setProbesCatalogRev] = useState<number>(0)
+  const [probesLoading, setProbesLoading] = useState(false)
+  const [probesError, setProbesError] = useState<string | null>(null)
+  const [newProbeName, setNewProbeName] = useState('')
+  const [newProbeUrl, setNewProbeUrl] = useState('')
+  const hubInstances = instances.filter(i => i.product === 'hub')
+  const probeHub = activeInstance?.product === 'hub' ? activeInstance : hubInstances[0]
+
+  useEffect(() => {
+    if (section !== 'probes' || !probeHub) return
+    const controller = new AbortController()
+    setProbesLoading(true)
+    setProbesError(null)
+    void api
+      .getServiceProbes(probeHub.alias, controller.signal)
+      .then(res => {
+        if (controller.signal.aborted) return
+        setProbesDraft(res.data.service_probes ?? [])
+        setProbesCatalogRev(res.data.service_probes_revision ?? 0)
+        setProbesRev(res.revision ?? '')
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        setProbesError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setProbesLoading(false)
+      })
+    return () => controller.abort()
+  }, [section, probeHub?.alias, refreshTick])
 
   useEffect(() => {
     if (section !== 'session') return
@@ -242,6 +282,7 @@ export function SettingsView({
             ['skins', t.settingsSkinSection],
             ['theme', t.settingsThemeSection],
             ['layout', t.settingsLayoutSection],
+            ['probes', locale === 'zh-CN' ? '服务状态监测 (多端同步)' : 'Service Probes (Synced)'],
             ['locale', t.settingsLocaleSection],
             ['portability', t.settingsPortabilitySection],
             ['session', t.settingsSessionSection],
@@ -453,6 +494,200 @@ export function SettingsView({
               })}
             </div>
           </fieldset>
+        </div>
+      )}
+
+      {section === 'probes' && (
+        <div className="panel stack-form" data-testid="service-probes-settings-panel">
+          <div className="inline-actions" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div>
+              <h2>{locale === 'zh-CN' ? '服务状态监测网址列表（多端同步）' : 'Synced Service Probe Catalog'}</h2>
+              <p className="muted-text">
+                {probeHub
+                  ? locale === 'zh-CN'
+                    ? `权威 Hub: ${probeHub.alias} · 同步修订 rev #${probesCatalogRev} · 修改后将自动同步至所有已配对的 Pilot 桌面端与移动端。`
+                    : `Authoritative Hub: ${probeHub.alias} · Sync rev #${probesCatalogRev} · Changes sync automatically to all paired Pilot Desktop & Android devices.`
+                  : locale === 'zh-CN'
+                    ? '当前控制台未注册 Hub 实例，无法编辑多端同步探测目录。'
+                    : 'No Hub instance registered on this Console.'}
+              </p>
+            </div>
+            {probeHub && onPlan && (
+              <div className="inline-actions">
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={!canWrite || probesLoading}
+                  data-testid="service-probes-reset-btn"
+                  onClick={() =>
+                    onPlan({
+                      alias: probeHub.alias,
+                      action: 'service_probes.set',
+                      ifRevision: probesRev || undefined,
+                      payload: { service_probes: [] },
+                      title: locale === 'zh-CN' ? '恢复默认 13 项服务探测列表' : 'Reset Default 13 Service Probes',
+                    })
+                  }
+                >
+                  <RotateCcw size={14} /> {locale === 'zh-CN' ? '恢复默认 13 项' : 'Reset 13 Defaults'}
+                </button>
+                <button
+                  type="button"
+                  className="btn small primary"
+                  disabled={!canWrite || probesLoading || probesDraft.length === 0}
+                  data-testid="service-probes-save-btn"
+                  onClick={() =>
+                    onPlan({
+                      alias: probeHub.alias,
+                      action: 'service_probes.set',
+                      ifRevision: probesRev || undefined,
+                      payload: { service_probes: probesDraft },
+                      title: locale === 'zh-CN' ? '保存并同步服务探测目录' : 'Save & Sync Service Probe Catalog',
+                    })
+                  }
+                >
+                  {locale === 'zh-CN' ? '保存并同步至 Hub' : 'Save & Sync to Hub'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {probesError && (
+            <div className="alert-box danger" role="alert">
+              {probesError}
+            </div>
+          )}
+
+          {probesLoading ? (
+            <p className="muted-text">{t.loading}</p>
+          ) : probeHub ? (
+            <>
+              <div className="inline-actions" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <input
+                  type="text"
+                  placeholder={locale === 'zh-CN' ? '服务名称 (如 OpenAI API)' : 'Service Name (e.g. OpenAI API)'}
+                  value={newProbeName}
+                  onChange={e => setNewProbeName(e.target.value)}
+                  data-testid="service-probe-new-name"
+                  style={{ minWidth: 180 }}
+                />
+                <input
+                  type="url"
+                  placeholder="https://example.com/generate_204"
+                  value={newProbeUrl}
+                  onChange={e => setNewProbeUrl(e.target.value)}
+                  data-testid="service-probe-new-url"
+                  style={{ minWidth: 280, flex: 1 }}
+                />
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={!canWrite || !newProbeName.trim() || !newProbeUrl.trim().startsWith('https://')}
+                  data-testid="service-probe-add-btn"
+                  onClick={() => {
+                    const name = newProbeName.trim()
+                    const url = newProbeUrl.trim()
+                    const slug = name
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '-')
+                      .replace(/^-|-$/g, '') || `probe-${Date.now()}`
+                    const id = probesDraft.some(p => p.id === slug) ? `${slug}-${Date.now().toString(36)}` : slug
+                    setProbesDraft(prev => [
+                      ...prev,
+                      { id, name, url, icon_key: slug, pinned: false, enabled: true },
+                    ])
+                    setNewProbeName('')
+                    setNewProbeUrl('')
+                  }}
+                >
+                  <Plus size={14} /> {locale === 'zh-CN' ? '新增网址' : 'Add URL'}
+                </button>
+              </div>
+
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{locale === 'zh-CN' ? '启用' : 'On'}</th>
+                      <th>{locale === 'zh-CN' ? '首页置顶' : 'Pin'}</th>
+                      <th>{locale === 'zh-CN' ? '名称' : 'Name'}</th>
+                      <th>URL</th>
+                      <th>{locale === 'zh-CN' ? '操作' : 'Action'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {probesDraft.map((item, idx) => (
+                      <tr key={item.id} data-testid={`service-probe-row-${item.id}`}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={item.enabled}
+                            disabled={!canWrite}
+                            onChange={e =>
+                              setProbesDraft(prev =>
+                                prev.map((p, i) => (i === idx ? { ...p, enabled: e.target.checked } : p)),
+                              )
+                            }
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`btn small ${item.pinned ? 'primary' : 'ghost'}`}
+                            disabled={!canWrite}
+                            title={locale === 'zh-CN' ? '置顶至仪表盘卡片' : 'Pin to dashboard card'}
+                            onClick={() =>
+                              setProbesDraft(prev =>
+                                prev.map((p, i) => (i === idx ? { ...p, pinned: !p.pinned } : p)),
+                              )
+                            }
+                          >
+                            <Star size={12} />
+                          </button>
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            value={item.name}
+                            disabled={!canWrite}
+                            onChange={e =>
+                              setProbesDraft(prev =>
+                                prev.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p)),
+                              )
+                            }
+                            style={{ width: '100%', minWidth: 120 }}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="url"
+                            value={item.url}
+                            disabled={!canWrite}
+                            onChange={e =>
+                              setProbesDraft(prev =>
+                                prev.map((p, i) => (i === idx ? { ...p, url: e.target.value } : p)),
+                              )
+                            }
+                            style={{ width: '100%', minWidth: 260 }}
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn small danger"
+                            disabled={!canWrite}
+                            onClick={() => setProbesDraft(prev => prev.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : null}
         </div>
       )}
 
