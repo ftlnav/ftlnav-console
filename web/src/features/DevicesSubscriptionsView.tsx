@@ -1585,8 +1585,43 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                                 />
                                 <code>{dev.device_key_fingerprint}</code>
                                 <span className="dc-muted">rev #{dev.revision}</span>
+                                {dev.fleet_observe_active && (
+                                  <StatusBadge
+                                    status="info"
+                                    label={t.close === '关闭' ? '舰队观测 (只读)' : 'Fleet Observe (RO)'}
+                                  />
+                                )}
                               </div>
                               <div className="inline-actions">
+                                {!dev.revoked && writable && (
+                                  <button
+                                    type="button"
+                                    className={dev.fleet_observe_active ? 'btn small' : 'btn small primary'}
+                                    onClick={() =>
+                                      onPlan({
+                                        alias: instance.alias,
+                                        action: 'pilot.device.set_capabilities',
+                                        resourceId: dev.device_id,
+                                        ifRevision: revision || undefined,
+                                        payload: {
+                                          fleet_observe: !dev.fleet_observe_active,
+                                          ttl_secs: 7 * 86400,
+                                        },
+                                        title: dev.fleet_observe_active
+                                          ? t.close === '关闭'
+                                            ? '撤销 Pilot 舰队只读观测权限'
+                                            : 'Revoke Pilot Fleet Observe'
+                                          : t.close === '关闭'
+                                            ? '授予 Pilot 舰队只读观测权限 (7天)'
+                                            : 'Grant Pilot Fleet Observe (7d)',
+                                      })
+                                    }
+                                  >
+                                    {dev.fleet_observe_active
+                                      ? t.close === '关闭' ? '撤销舰队观测' : 'Revoke Fleet Observe'
+                                      : t.close === '关闭' ? '授予舰队观测' : 'Grant Fleet Observe'}
+                                  </button>
+                                )}
                                 {!dev.revoked && writable && (
                                   <button
                                     type="button"
