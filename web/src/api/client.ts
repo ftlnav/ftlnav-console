@@ -400,6 +400,9 @@ export interface PilotPairedDeviceRow {
   fleet_observe_enabled?: boolean
   fleet_observe_active?: boolean
   fleet_observe_expires_at?: string | null
+  fleet_operate_enabled?: boolean
+  fleet_operate_active?: boolean
+  fleet_operate_expires_at?: string | null
 }
 
 export interface PilotPairingListData {
