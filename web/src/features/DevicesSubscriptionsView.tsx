@@ -1588,7 +1588,13 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                                 {dev.fleet_observe_active && (
                                   <StatusBadge
                                     status="info"
-                                    label={t.close === '关闭' ? '舰队观测 (只读)' : 'Fleet Observe (RO)'}
+                                    label={t.close === '关闭' ? '舰队观测 (L1 只读)' : 'Fleet Observe (L1 RO)'}
+                                  />
+                                )}
+                                {dev.fleet_operate_active && (
+                                  <StatusBadge
+                                    status="warning"
+                                    label={t.close === '关闭' ? '舰队管控 (L2 审计写)' : 'Fleet Operate (L2 RW)'}
                                   />
                                 )}
                               </div>
@@ -1618,8 +1624,38 @@ export function DevicesSubscriptionsView({ instance, canWrite, refreshTick, t, o
                                     }
                                   >
                                     {dev.fleet_observe_active
-                                      ? t.close === '关闭' ? '撤销舰队观测' : 'Revoke Fleet Observe'
-                                      : t.close === '关闭' ? '授予舰队观测' : 'Grant Fleet Observe'}
+                                      ? t.close === '关闭' ? '撤销舰队观测' : 'Revoke L1 Observe'
+                                      : t.close === '关闭' ? '授予舰队观测' : 'Grant L1 Observe'}
+                                  </button>
+                                )}
+                                {!dev.revoked && writable && (
+                                  <button
+                                    type="button"
+                                    className={dev.fleet_operate_active ? 'btn small danger' : 'btn small'}
+                                    onClick={() =>
+                                      onPlan({
+                                        alias: instance.alias,
+                                        action: 'pilot.device.set_capabilities',
+                                        resourceId: dev.device_id,
+                                        ifRevision: revision || undefined,
+                                        payload: {
+                                          fleet_observe: dev.fleet_operate_active ? dev.fleet_observe_active : true,
+                                          fleet_operate: !dev.fleet_operate_active,
+                                          operate_ttl_secs: 86400,
+                                        },
+                                        title: dev.fleet_operate_active
+                                          ? t.close === '关闭'
+                                            ? '撤销 Pilot 舰队指令管控 (L2)'
+                                            : 'Revoke Pilot Fleet Operate (L2)'
+                                          : t.close === '关闭'
+                                            ? '授予 Pilot 舰队指令管控 (L2 · 24h)'
+                                            : 'Grant Pilot Fleet Operate (L2 · 24h)',
+                                      })
+                                    }
+                                  >
+                                    {dev.fleet_operate_active
+                                      ? t.close === '关闭' ? '撤销舰队管控 (L2)' : 'Revoke L2 Operate'
+                                      : t.close === '关闭' ? '授予舰队管控 (L2)' : 'Grant L2 Operate'}
                                   </button>
                                 )}
                                 {!dev.revoked && writable && (
