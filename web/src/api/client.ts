@@ -397,6 +397,9 @@ export interface PilotPairedDeviceRow {
   last_report_outcome?: string | null
   last_report_at?: string | null
   active_sessions: number
+  fleet_observe_enabled?: boolean
+  fleet_observe_active?: boolean
+  fleet_observe_expires_at?: string | null
 }
 
 export interface PilotPairingListData {
